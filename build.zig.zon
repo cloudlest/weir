@@ -1,0 +1,29 @@
+.{
+    .name = .weir,
+    .version = "0.1.0",
+    .minimum_zig_version = "0.17.1",
+    .paths = .{ "build.zig", "build.zig.zon", "src", "assets", "tools", "tests", "docs", "packaging", "LICENSE", "README.md" },
+    .fingerprint = 0x93848e0c5c57b1ba,
+    .dependencies = .{
+        .dvui_md3 = .{
+            .url = "git+https://github.com/cloudlest/dvui-md3#fd7b191875e3d6724fd081e68212493bcbace8a7",
+            .hash = "dvui_md3-0.0.1-DtMolS_qFACifLK4LYkmWiuL6ZKYIcxl2DQ44_mvlj30",
+            .lazy = true,
+        },
+        .dvui = .{
+            .url = "git+https://github.com/david-vanderson/dvui?ref=main#4a4f2889507877924c110c7a927ae5f7b9fb7106",
+            .hash = "dvui-0.6.0-dev-AQFJmXs6BAFBJJYVFTd79LHGfZD_62joxjxDQfefa-C7",
+            .lazy = true,
+        },
+        .sqlite = .{
+            .url = "https://www.sqlite.org/2026/sqlite-amalgamation-3550000.zip",
+            .hash = "N-V-__8AAPRWtQD9EgYrDke0CIdhKw8pWf9S_s3ljxZ_gzhD",
+            .lazy = true,
+        },
+        .mbedtls = .{
+            .url = "https://codeload.github.com/Mbed-TLS/mbedtls/tar.gz/refs/tags/mbedtls-3.6.8",
+            .hash = "N-V-__8AAJiVmgK8m52FlgB-3nQfNv4JiOPOA4rdnbtfFuq8",
+            .lazy = true,
+        },
+    },
+}

@@ -1,0 +1,10 @@
+.zig-cache/
+zig-cache/
+zig-pkg/
+zig-out/
+.work/
+snapshots/images/
+*.db
+*.db-shm
+*.db-wal
+*.shm
