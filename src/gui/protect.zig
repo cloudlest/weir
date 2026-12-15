@@ -194,7 +194,12 @@ fn renderRow(m: *Model, row: Row, index: usize, w: f32) void {
 
     ui.tile(61, 18, row.app);
     ui.text(109, 9, app_width - 106, 26, .title_medium, ui.name(row.app), c.on_surface);
-    const detail = if (removing) "Remove rule" else if (changed) "Pending changes" else row.app;
+    const detail = if (removing)
+        "Remove rule"
+    else if (changed)
+        "Pending changes"
+    else
+        row.app;
     ui.text(109, 36, app_width - 106, 23, .body_small, detail, if (changed) c.primary else c.on_surface_variant);
 
     const hint = ui.fmt("{s}  {s}", .{ row.app, row.version });

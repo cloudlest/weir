@@ -272,7 +272,12 @@ fn renderFlows(w: *Writer, out: api.Response, rows: []const core.tracking.Flow) 
     try w.writeAll("      DOWN B          UP B   TYPE        COUNTRY   ADDRESS / HOST       APPLICATION\n");
     for (rows) |f| {
         const dest = if (f.host.len > 0) f.host else f.ip;
-        const state = if (f.blocked) "BLOCKED" else if (f.throttled) "LIMITED" else "";
+        const state = if (f.blocked)
+            "BLOCKED"
+        else if (f.throttled)
+            "LIMITED"
+        else
+            "";
         try w.print("{d:>12}  {d:>12}   {s:<10}  {s:<8}  {s}:{d}   {s}   AS{d} {s}\n", .{
             f.down,
             f.up,

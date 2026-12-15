@@ -145,7 +145,12 @@ fn plot(area: dvui.RectScale, data: Series, down: bool, ink: u24, mini: bool) vo
         const x = bounds.x + bounds.w * data.x(row.time);
         const y = bounds.y + bounds.h * data.y(row, down);
         const gap = i > 0 and row.time -| previous > data.step * 2 * stride;
-        const next_i = if (i + stride < count) i + stride else if (i + 1 < count) count - 1 else count;
+        const next_i = if (i + stride < count)
+            i + stride
+        else if (i + 1 < count)
+            count - 1
+        else
+            count;
         const next_gap = next_i < count and data.rows[next_i].time -| row.time > data.step * 2 * stride;
 
         if (gap or i == 0) {
@@ -214,7 +219,12 @@ fn drawAxes(m: *const Model, data: Series, x: f32, y: f32, w: f32, h: f32) void 
         ui.fill(x, dy, w, 1, 0, grid_ink);
     }
 
-    const intervals: usize = if (w < 230) 1 else if (w < 404) 2 else 4;
+    const intervals: usize = if (w < 230)
+        1
+    else if (w < 404)
+        2
+    else
+        4;
     const span = data.last -| data.first;
     for (0..intervals + 1) |i| {
         const stamp = data.first + span * i / intervals;
@@ -395,7 +405,12 @@ fn summary(m: *Model, w: f32, y: f32) void {
 
     ui.fill(0, y, w, 102, md3.shape.large, c.surface_container_lowest);
 
-    const speed_size: f32 = if (w > 980) 25 else if (w < 840) 16 else 19;
+    const speed_size: f32 = if (w > 980)
+        25
+    else if (w < 840)
+        16
+    else
+        19;
     for ([_]u64{ bytes.down, bytes.up }, 0..) |amount, i| {
         const x = quarter * f(i) + 20;
         const arrow = if (i == 0) ui.icons.arrow_down else ui.icons.arrow_up;

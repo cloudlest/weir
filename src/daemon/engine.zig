@@ -274,7 +274,8 @@ const Batch = struct {
         if (expired > 0) try db.run("DELETE FROM ledger WHERE quota=? AND time<?", .{ quota.id, start });
 
         if (amount > 0) {
-            // Calendar budgets only need one durable counter per period. Rolling windows retain per-second deltas until they leave the window.
+            // Calendar budgets need one counter per period.
+            // Rolling windows retain per-second deltas until they expire.
             const timestamp = if (quota.rolling) now else start;
             try db.run(
                 "INSERT INTO ledger VALUES(?,?,?) ON CONFLICT(quota,time) DO UPDATE SET amount=amount+excluded.amount",

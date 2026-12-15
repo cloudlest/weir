@@ -361,7 +361,9 @@ fn parseRemoteCommand(state: *ParseState, a: Allocator) !void {
         if (args.len != 2) return error.ExpectedChanges;
         args.req.op = .apply;
         args.req.changes = try api.parse([]const api.Change, a, verb);
-    } else if (is(command, "firewall")) {
+        return;
+    }
+    if (is(command, "firewall")) {
         if (is(verb, "mode") and args.len == 3) {
             try args.edit(a, .{ .mode = try choice(policy.Mode, name) });
         } else if (args.len == 2) {
@@ -369,7 +371,9 @@ fn parseRemoteCommand(state: *ParseState, a: Allocator) !void {
         } else if (args.len != 1) {
             return error.InvalidCommand;
         }
-    } else if (is(command, "snooze") or is(command, "incognito")) {
+        return;
+    }
+    if (is(command, "snooze") or is(command, "incognito")) {
         if (args.len != 2) return error.InvalidCommand;
         const enabled = try flag(verb);
         if (is(command, "snooze")) {
@@ -377,18 +381,28 @@ fn parseRemoteCommand(state: *ParseState, a: Allocator) !void {
         } else {
             try args.edit(a, .{ .privacy = .{ .app = global, .enabled = enabled } });
         }
-    } else if (is(command, "hash")) {
+        return;
+    }
+
+    if (is(command, "hash")) {
         if (args.len != 2) return error.InvalidCommand;
         args.req.op = .hash;
         q.app = verb;
-    } else if (is(command, "settings") and is(verb, "set")) {
+        return;
+    }
+    if (is(command, "settings") and is(verb, "set")) {
         if (args.len != 4) return error.ExpectedSetting;
         args.req.op = .settings;
         args.verbose = true;
-    } else if (is(command, "history") and is(verb, "clear")) {
+        return;
+    }
+    if (is(command, "history") and is(verb, "clear")) {
         if (args.len != 2 or !args.confirm) return error.ConfirmationRequired;
         try args.edit(a, .{ .clear_history = true });
-    } else if (is(command, "profiles") and args.len == 3) {
+        return;
+    }
+
+    if (is(command, "profiles") and args.len == 3) {
         try parseProfileCommand(args, a);
     } else if (is(command, "rules") and (args.len == 3 or (args.len == 2 and q.app.len != 0))) {
         try parseRuleCommand(state, a);

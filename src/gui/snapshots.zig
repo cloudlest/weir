@@ -11,7 +11,7 @@ fn frame() !dvui.App.Result {
     return .ok;
 }
 
-fn capture(t: *dvui.testing.Testing, src: std.builtin.SourceLocation, path: []const u8) !void {
+fn capture(t: *dvui.testing, src: std.builtin.SourceLocation, path: []const u8) !void {
     try dvui.testing.settle(frame);
     try t.snapshot(src, frame, .{ .path = path });
 }

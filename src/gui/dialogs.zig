@@ -108,7 +108,13 @@ fn simple(m: *Model) bool {
         .lockdown => confirm(m, "Block all connections?", lockdown_body, "Block all", "Cancel"),
         .clear => confirm(m, "Clear traffic history?", clear_body, "Clear history", "Cancel"),
         .remove_host => confirm(m, "Remove saved server?", subject, "Remove", "Cancel"),
-        .remove_profile => confirm(m, "Remove profile?", fmt("Delete {s} and its rules, limits and quotas.", .{subject}), "Remove", "Cancel"),
+        .remove_profile => confirm(
+            m,
+            "Remove profile?",
+            fmt("Delete {s} and its rules, limits and quotas.", .{subject}),
+            "Remove",
+            "Cancel",
+        ),
         .remove_limit => confirm(m, "Remove speed limit?", subject, "Remove", "Cancel"),
         .remove_quota => confirm(m, "Remove quota?", fmt("Delete the quota and its usage ledger for {s}.", .{subject}), "Remove", "Cancel"),
         else => return false,
@@ -231,6 +237,7 @@ fn editor(m: *Model, w: f32) void {
                 m.action = .{ .lookup = m.subject };
             }
         },
+
         .rule => {
             field(m, 0, "Executable path", 26, 72, w);
             _ = ui.segment(@src(), &.{ "Inbound", "Outbound", "Both" }, &m.direction, at(26, 142, w - 160, 48));

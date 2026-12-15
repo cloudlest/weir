@@ -183,7 +183,12 @@ pub fn draw(m: *Model, width: f32, h: f32) void {
     ui.heading("Limits", desc, w - 240);
     @import("protect.zig").profiles(m, width - 192, 6, 192);
 
-    const columns: usize = if (w >= 1460) 3 else if (w >= 910) 2 else 1;
+    const columns: usize = if (w >= 1460)
+        3
+    else if (w >= 910)
+        2
+    else
+        1;
     const card_w = (w + 16) / f(columns) - 16;
     const rows = (quotas.len + columns - 1) / columns;
     const lower = 72 + @max(96, f(rows) * 234);
