@@ -1,3 +1,4 @@
+pub const sample = @import("sample.zig");
 pub const api = @import("api.zig");
 pub const telemetry = @import("telemetry.zig");
 pub const geo = @import("geo.zig");
@@ -6,6 +7,7 @@ pub const network = @import("network.zig");
 pub const policy = @import("policy.zig");
 
 test {
+    _ = sample;
     _ = api;
     _ = telemetry;
     _ = geo;
