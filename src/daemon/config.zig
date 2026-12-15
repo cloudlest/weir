@@ -1,10 +1,13 @@
 const std = @import("std");
 const core = @import("core");
+
 const windows = @import("builtin").os.tag == .windows;
 const mem = std.mem;
 const Config = @This();
 
 pub const default_file = if (windows) "C:\\ProgramData\\Weir\\weir.conf" else "/etc/weir/weir.conf";
+
+pub const WebhookType = enum { json, slack, discord, ntfy, pagerduty };
 
 data_dir: []const u8 = if (windows) "C:\\ProgramData\\Weir\\data" else "/var/lib/weir",
 run_dir: []const u8 = if (windows) "C:\\ProgramData\\Weir" else "/run/weir",
@@ -20,7 +23,7 @@ latitude: ?f64 = null,
 longitude: ?f64 = null,
 alert_log: []const u8 = "",
 webhook: []const u8 = "",
-webhook_type: enum { json, slack, discord, ntfy, pagerduty } = .json,
+webhook_type: WebhookType = .json,
 webhook_key_file: []const u8 = "",
 ca_bundle: []const u8 = if (windows) "C:\\ProgramData\\Weir\\ca.pem" else "/etc/ssl/certs/ca-certificates.crt",
 windivert: bool = false,
@@ -56,6 +59,7 @@ fn setting(self: *Config, a: mem.Allocator, key: []const u8, value: []const u8) 
         CertificateBundle,
         WinDivert,
     };
+
     const option = std.meta.stringToEnum(Key, key) orelse return error.UnknownOption;
     switch (option) {
         .DbStorageDirectory => self.data_dir = value,
@@ -72,7 +76,9 @@ fn setting(self: *Config, a: mem.Allocator, key: []const u8, value: []const u8) 
         .HomeLongitude => self.longitude = try std.fmt.parseFloat(f64, value),
         .AlertLogFile => self.alert_log = value,
         .WebhookUrl => self.webhook = value,
-        .WebhookType => self.webhook_type = std.meta.stringToEnum(@FieldType(Config, "webhook_type"), value) orelse return error.InvalidWebhook,
+        .WebhookType => {
+            self.webhook_type = std.meta.stringToEnum(WebhookType, value) orelse return error.InvalidWebhook;
+        },
         .WebhookKeyFile => self.webhook_key_file = value,
         .CertificateBundle => self.ca_bundle = value,
         .WinDivert => self.windivert = try flag(value),
@@ -84,10 +90,12 @@ pub fn parse(self: *Config, a: mem.Allocator, text: []const u8) !void {
     while (lines.next()) |raw| {
         const line = mem.trim(u8, raw, " \t\r");
         if (line.len == 0 or line[0] == '#') continue;
+
         const i = mem.findScalar(u8, line, '=') orelse return error.InvalidConfig;
         const key = mem.trim(u8, line[0..i], " \t");
         const value = mem.trim(u8, line[i + 1 ..], " \t");
         if (mem.findScalar(u8, value, 0) != null) return error.InvalidConfig;
+
         try self.setting(a, key, value);
     }
 }
@@ -95,11 +103,13 @@ pub fn parse(self: *Config, a: mem.Allocator, text: []const u8) !void {
 pub fn allowed(self: Config, peer: []const u8) bool {
     if (self.allow.len == 0) return true;
     const ip = core.network.Address.parse(peer) catch return false;
+
     var entries = mem.tokenizeAny(u8, self.allow, ", \t");
     while (entries.next()) |entry| {
         const addr = core.network.Address.parse(entry) catch return false;
         if (std.meta.eql(ip, addr)) return true;
     }
+
     return false;
 }
 
@@ -109,17 +119,18 @@ pub fn validate(self: Config) !void {
     if (self.port == 0 or self.data_dir.len == 0 or self.run_dir.len == 0) return error.InvalidConfig;
     if (self.seed > 3600 or (self.seed != 0 and !self.replay)) return error.InvalidReplay;
     if ((self.latitude == null) != (self.longitude == null)) return error.MissingCoordinate;
+
     if (self.latitude) |lat| {
         const lon = self.longitude.?;
-        if (!std.math.isFinite(lat) or !std.math.isFinite(lon) or @abs(lat) > 90 or @abs(lon) > 180) return error.InvalidCoordinate;
+        const finite = std.math.isFinite(lat) and std.math.isFinite(lon);
+        if (!finite or @abs(lat) > 90 or @abs(lon) > 180) return error.InvalidCoordinate;
     }
+
     var entries = mem.tokenizeAny(u8, self.allow, ", \t");
     while (entries.next()) |entry| _ = try core.network.Address.parse(entry);
 }
 
-pub fn load(init: std.process.Init, args: []const [:0]const u8) !Config {
-    var result: Config = .{};
-    const a = init.arena.allocator();
+fn findConfigPath(args: []const [:0]const u8) !?[]const u8 {
     var settings: ?[]const u8 = null;
     for (args, 0..) |arg, i| {
         if (mem.eql(u8, arg, "--config")) {
@@ -127,36 +138,58 @@ pub fn load(init: std.process.Init, args: []const [:0]const u8) !Config {
             settings = args[i + 1];
         }
     }
-    const file = std.Io.Dir.cwd().readFileAlloc(init.io, settings orelse default_file, a, .limited(65536)) catch |err| blk: {
-        if (err == error.FileNotFound and settings == null) break :blk "";
-        return err;
-    };
-    try result.parse(a, file);
+    return settings;
+}
+
+fn parseCliArgs(self: *Config, args: []const [:0]const u8) !void {
     var i: usize = 0;
     while (i < args.len) : (i += 1) {
         const arg = args[i];
         if (mem.eql(u8, arg, "--replay")) {
-            result.replay = true;
+            self.replay = true;
             continue;
         }
         if (mem.eql(u8, arg, "--console")) {
-            result.console = true;
+            self.console = true;
             continue;
         }
+
         i += 1;
         if (i >= args.len) return error.MissingArgument;
         const value = args[i];
+
         if (mem.eql(u8, arg, "--config")) continue;
         if (mem.eql(u8, arg, "--data-dir")) {
-            result.data_dir = value;
+            self.data_dir = value;
         } else if (mem.eql(u8, arg, "--run-dir")) {
-            result.run_dir = value;
+            self.run_dir = value;
         } else if (mem.eql(u8, arg, "--seed")) {
-            result.seed = try std.fmt.parseInt(u16, value, 10);
+            self.seed = try std.fmt.parseInt(u16, value, 10);
         } else if (mem.eql(u8, arg, "--ticks")) {
-            result.ticks = try std.fmt.parseInt(u32, value, 10);
-        } else return error.UnknownOption;
+            self.ticks = try std.fmt.parseInt(u32, value, 10);
+        } else {
+            return error.UnknownOption;
+        }
     }
+}
+
+pub fn load(init: std.process.Init, args: []const [:0]const u8) !Config {
+    var result: Config = .{};
+    const a = init.arena.allocator();
+    const settings = try findConfigPath(args);
+
+    const file = std.Io.Dir.cwd().readFileAlloc(
+        init.io,
+        settings orelse default_file,
+        a,
+        .limited(65536),
+    ) catch |err| blk: {
+        if (err == error.FileNotFound and settings == null) break :blk "";
+        return err;
+    };
+
+    try result.parse(a, file);
+    try result.parseCliArgs(args);
     try result.validate();
     return result;
 }
@@ -164,6 +197,7 @@ pub fn load(init: std.process.Init, args: []const [:0]const u8) !Config {
 test "remote listener requires explicit activation and supports normalized static addresses" {
     var c: Config = .{};
     try std.testing.expect(!c.remote);
+
     try c.parse(std.testing.allocator, "# admin\nRemoteEnabled=true\nRemoteAllow=192.0.2.1, 2001:db8::1\n");
     try std.testing.expectError(error.TokenFileRequired, c.validate());
     try std.testing.expect(c.allowed("2001:0db8::1"));
