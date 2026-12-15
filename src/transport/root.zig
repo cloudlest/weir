@@ -1,3 +1,4 @@
+pub const profiles = @import("client.zig");
 const std = @import("std");
 const builtin = @import("builtin");
 const core = @import("core");
@@ -287,4 +288,8 @@ test "an unprivileged local mapping is immutable and receives the writer's updat
     try std.testing.expectError(error.MappingUnavailable, Mapping(true).open(path));
     writer.region.push(.{ .time = 18000 }, &.{});
     try std.testing.expectEqual(18000, reader.region.latest().?.time);
+}
+
+test {
+    _ = profiles;
 }
