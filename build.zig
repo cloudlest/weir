@@ -79,6 +79,11 @@ pub fn build(b: *std.Build) void {
     daemon.addImport("transport", transport);
     daemon.linkLibrary(storage);
     daemon.addCSourceFile(.{ .file = b.path("src/daemon/service.c") });
+    daemon.addCSourceFile(.{ .file = b.path("src/daemon/system.c") });
+    if (target.result.os.tag == .windows) {
+        daemon.linkSystemLibrary("iphlpapi", .{});
+        daemon.linkSystemLibrary("wtsapi32", .{});
+    }
     const probes = @import("tools/probe.zig");
     switch (target.result.os.tag) {
         .linux => probes.linux(b, daemon),

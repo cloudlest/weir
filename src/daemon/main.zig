@@ -4,6 +4,7 @@ const net = @import("transport");
 const Store = @import("store.zig");
 const Config = @import("config.zig");
 const Probe = @import("probe.zig");
+const Environment = @import("environment.zig");
 const Delivery = @import("delivery.zig");
 const Engine = @import("engine.zig");
 const Replay = @import("replay.zig");
@@ -86,7 +87,9 @@ fn run(context: *Context) !void {
         .replay = .{ .control_port = options.port },
     };
     defer if (server.probe) |p| p.close();
+    defer if (server.system) |*system| system.close();
     if (!options.replay) {
+        server.system = try Environment.init(io, a);
         const live = try Probe.open(context.init, options, try store.load(a), net.now());
         server.probe = live;
         server.engine.backend = live.backend;
@@ -148,6 +151,7 @@ const Server = struct {
     engine: Engine,
     replay: Replay,
     probe: ?*Probe = null,
+    system: ?Environment = null,
     key: net.Key = @splat(0),
     lock: std.Io.Mutex = .init,
     changed: std.Io.Condition = .init,
@@ -313,13 +317,22 @@ const Server = struct {
         var arena = std.heap.ArenaAllocator.init(self.gpa);
         defer arena.deinit();
         const a = arena.allocator();
+        const dns_changed = if (self.system) |*system| system.poll(a, time) else false;
         self.lock.lockUncancelable(self.io);
         defer self.lock.unlock(self.io);
         defer if (self.probe) |p| p.reset();
         const result = if (self.probe) |p| blk: {
             self.engine.dropped = p.lost +| p.discarded;
             const rows = try p.finish(a);
-            const result = try self.engine.ingest(a, time, rows, false);
+            const config = try self.engine.store.load(a);
+            const system = &self.system.?;
+            try system.resolve(a, time, config, rows);
+            if (dns_changed and config.settings.enabled(.dns_change)) {
+                var alert = api.Alert{ .kind = .dns_change, .time = time, .severity = .warning, .message = "System DNS configuration changed" };
+                alert.id = try self.engine.store.alert(alert);
+                self.log(alert);
+            }
+            const result = try self.engine.ingest(a, time, rows, system.idle(config.settings.idle_seconds));
             if (result.changed) try p.replace(a, result.config, time);
             break :blk result;
         } else blk: {
@@ -334,6 +347,7 @@ const Server = struct {
 };
 
 test {
+    _ = Environment;
     _ = Delivery;
     _ = Store;
     _ = Config;
