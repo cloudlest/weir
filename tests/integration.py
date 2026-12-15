@@ -106,6 +106,15 @@ RemoteAllow=127.0.0.1
         assert len(events) == 2 and all('status' in row and 'alerts' in row and 'flows' in row for row in events)
         assert events[1]['status']['tick']['time'] > events[0]['status']['tick']['time']
         assert call('alerts', '--type', 'ask')['alerts']
+        stream = subprocess.Popen([BIN / 'weir', 'watch', '--events-only', '--count', '4', '--json'],
+                                  env=env, stdout=subprocess.PIPE, text=True)
+        first = json.loads(stream.stdout.readline())
+        assert not first['alerts'] and 'flows' not in first and first['status']['snoozed']
+        call('firewall', 'mode', 'allow')
+        remaining, _ = stream.communicate(timeout=6)
+        assert stream.returncode == 0
+        events = [entry for line in remaining.splitlines() for entry in json.loads(line)['alerts']]
+        assert len([e for e in events if e['kind'] == 'policy']) == 1, events
     finally:
         proc.terminate()
         assert proc.wait(timeout=10) == 0

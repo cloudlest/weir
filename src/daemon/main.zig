@@ -129,6 +129,7 @@ fn run(context: *Context) !void {
             server.lock.lockUncancelable(io);
             defer server.lock.unlock(io);
             try p.poll(time, last != time);
+            if (p.prompts.items.len > 0) try server.approvals(p, time);
         }
         if (last != time) {
             try server.tick(time, true);
@@ -285,6 +286,7 @@ const Server = struct {
         var arena = std.heap.ArenaAllocator.init(self.gpa);
         defer arena.deinit();
         const a = arena.allocator();
+        try request.validate();
         var filter = request;
         filter.query.from = 0;
         filter.query.to = 0;
@@ -297,6 +299,9 @@ const Server = struct {
                 defer self.lock.unlock(self.io);
                 while (!self.closing and self.generation == last) self.changed.waitUncancelable(self.io, &self.lock);
                 if (self.closing) return;
+                if (last == null and filter.query.events_only and filter.query.after == 0) {
+                    filter.query.after = try self.engine.store.db.integer("SELECT coalesce(max(id),0) FROM alerts", .{});
+                }
                 last = self.generation;
                 const output = try self.engine.read(a, filter, net.now(), access);
                 if (output.alerts) |alerts| {
@@ -306,6 +311,19 @@ const Server = struct {
             };
             try c.send(.event, id, payload);
         }
+    }
+
+    fn approvals(self: *Server, p: *Probe, now: u64) !void {
+        var arena = std.heap.ArenaAllocator.init(self.gpa);
+        defer arena.deinit();
+        for (p.prompts.items) |flow| {
+            _ = arena.reset(.retain_capacity);
+            if (try self.engine.approval(arena.allocator(), now, flow)) |event| {
+                self.log(event);
+                self.notify();
+            }
+        }
+        p.prompts.clearRetainingCapacity();
     }
 
     fn notify(self: *Server) void {

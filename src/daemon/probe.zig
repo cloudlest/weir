@@ -77,6 +77,7 @@ names: tracking.Names,
 geo: core.geo.Resolver,
 window: std.heap.ArenaAllocator,
 rows: std.AutoHashMapUnmanaged(Key, tracking.Flow) = .empty,
+prompts: std.ArrayList(tracking.Flow) = .empty,
 now: u64 = 0,
 lost: u64 = 0,
 discarded: u64 = 0,
@@ -257,7 +258,10 @@ fn add(self: *Probe, record: *const Record) !void {
     flow.down +|= record.down;
     flow.up +|= record.up;
     flow.blocked = flow.blocked or record.flags & 1 != 0;
-    flow.prompt = flow.prompt or record.flags & 2 != 0;
+    if (!flow.prompt and record.flags & 2 != 0) {
+        flow.prompt = true;
+        if (self.prompts.items.len < 64) try self.prompts.append(a, flow.*);
+    }
     flow.throttled = flow.throttled or record.flags & 4 != 0;
 }
 
@@ -286,6 +290,7 @@ pub fn finish(self: *Probe, a: Allocator) ![]tracking.Flow {
 
 pub fn reset(self: *Probe) void {
     self.rows = .empty;
+    self.prompts = .empty;
     _ = self.window.reset(.{ .retain_with_limit = 1024 * 1024 });
 }
 

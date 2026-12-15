@@ -5,6 +5,7 @@ Weir   Local traffic monitor and network guard
 Inspect
   status | flows | usage | geo | history | dashboard | alerts | settings
   watch [--count N] [--json]                Stream one JSON object per update
+  watch --events-only [--json]              Subscribe to new alerts without flow history
   hash ABSOLUTE_PATH                        SHA-256 of an observed executable
   alerts read|unread ID|all
   snooze on|off                             Mute notifications for 24 hours

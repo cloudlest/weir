@@ -223,6 +223,7 @@ pub const Query = struct {
     offset: u32 = 0,
     max: u16 = 100,
     trends: bool = false,
+    events_only: bool = false,
 
     pub fn range(self: Query, now: u64) struct { u64, u64 } {
         const end = if (self.to == 0) now else self.to;
@@ -245,6 +246,7 @@ pub const Request = struct {
         for ([_][]const u8{ q.app, q.host, q.protocol, q.country }) |value| {
             if (value.len != 0) try validName(value, 1023);
         }
+        if (q.events_only and self.op != .watch) return error.InvalidOperation;
         if (self.op == .hash) try validApp(q.app, false);
         if ((self.op == .apply) != (self.changes.len != 0)) return error.InvalidOperation;
         if (self.changes.len > 256) return error.BatchTooLarge;
@@ -278,6 +280,7 @@ pub const Status = struct {
     management: []const u16 = &.{22},
     can_edit: bool = false,
     snoozed: bool = false,
+    notifications: bool = true,
     incognito: bool = false,
     dropped_events: u64 = 0,
     geo_loaded: bool = false,

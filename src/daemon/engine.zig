@@ -203,6 +203,19 @@ const Batch = struct {
     }
 };
 
+pub fn approval(self: *Engine, a: Allocator, now: u64, flow: Flow) !?api.Alert {
+    const config = try self.store.load(a);
+    if (!config.profile.enabled or config.profile.mode != .ask) return null;
+    if (config.findRule(flow.app)) |rule| {
+        const decision = if (flow.inbound) rule.inbound else rule.outbound;
+        if (decision != null) return null;
+    }
+    var batch = Batch{ .a = a, .store = self.store, .config = config, .tick = .{ .time = now } };
+    try batch.prompt(flow, if (config.isPrivate(flow.app)) "" else flow.ip);
+    if (batch.alerts.items.len == 0) return null;
+    return batch.alerts.items[0];
+}
+
 pub fn ingest(self: *Engine, a: Allocator, now: u64, flows: []const Flow, idle: bool) !Result {
     const db = self.store.db;
     try db.exec("BEGIN IMMEDIATE");
@@ -282,6 +295,16 @@ pub fn read(self: *Engine, a: Allocator, request: api.Request, now: u64, access:
     const range = history.Range.init(q, now);
     var response: api.Response = .{ .op = request.op, .revision = config.revision };
     const dashboard = request.op == .dashboard;
+    if (request.op == .watch and q.events_only) {
+        response.status = .{
+            .backend = self.backend,
+            .notifications = config.settings.notifications,
+            .snoozed = now < config.settings.snooze_until,
+            .profile = config.profile,
+        };
+        response.alerts = try self.store.alerts(a, q, now);
+        return response;
+    }
     if (dashboard or request.op == .status or request.op == .watch or request.op == .history) {
         const management = try a.alloc(u16, 2 + config.settings.extra_management.len);
         management[0] = 22;
@@ -301,6 +324,7 @@ pub fn read(self: *Engine, a: Allocator, request: api.Request, now: u64, access:
             .management = management,
             .can_edit = access == .admin or (access == .operator and !config.settings.locked),
             .snoozed = now < config.settings.snooze_until,
+            .notifications = config.settings.notifications,
             .incognito = config.settings.incognito,
             .dropped_events = self.dropped,
             .geo_loaded = self.geo_loaded,

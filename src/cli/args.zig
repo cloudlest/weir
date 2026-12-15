@@ -80,6 +80,7 @@ pub fn duration(value: []const u8) !u64 {
 const Option = enum {
     @"token-file",
     @"run-dir",
+    @"events-only",
     output,
     port,
     count,
@@ -175,6 +176,7 @@ fn checkOptions(args: Args, seen: Options) !void {
                 allowed.setUnion(traffic);
                 allowed.setUnion(alerts);
                 allowed.insert(.count);
+                allowed.insert(.@"events-only");
                 allowed.insert(.max);
             },
             .settings => if (args.verbose) allowed.insert(.revision),
@@ -222,7 +224,7 @@ pub fn parse(a: Allocator, argv: []const []const u8) !Args {
         if (seen.contains(option)) return error.DuplicateOption;
         seen.insert(option);
         const v = switch (option) {
-            .rolling, .yes, .unread => "",
+            .rolling, .yes, .unread, .@"events-only" => "",
             else => blk: {
                 index += 1;
                 if (index >= argv.len or mem.startsWith(u8, argv[index], "--")) return error.MissingValue;
@@ -267,6 +269,7 @@ pub fn parse(a: Allocator, argv: []const []const u8) !Args {
                 q.to = q.from;
             },
             .rolling => quota.rolling = true,
+            .@"events-only" => q.events_only = true,
             .yes => args.confirm = true,
             .unread => q.unread = true,
             .direction => direction = try choice(policy.Direction, v),
