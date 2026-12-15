@@ -90,8 +90,8 @@ pub fn profiles(m: *Model, x: f32, y: f32, w: f32) void {
         if (ui.eql(current.name, item.name)) selected = i;
     }
     items[list.len] = .{ .label = "New profile", .icon = ui.glyph("Add", ui.icons.plus) };
-    const config: md3.Dropdown = .{ .disabled = m.busy or !m.status().can_edit or m.draft.count > 0 };
-    if (md3.dropdown(@src(), items, &selected, config, tagged(x, y, w, 56, "profile"))) {
+    const config: ui.controls.Dropdown = .{ .disabled = m.busy or !m.status().can_edit or m.draft.count > 0 };
+    if (ui.select(@src(), items, &selected, config, tagged(x, y, w, 48, "profile"))) {
         if (selected == list.len) {
             m.open(.profile, "");
         } else if (list[selected].enabled and list[selected].mode == .lockdown) {
@@ -205,7 +205,7 @@ fn menu(m: *Model) void {
         .{ .label = "Copy path" },
         .{ .label = "Verify SHA-256", .disabled = locked },
     };
-    switch (md3.menu(@src(), &options, .{ .anchor = anchor, .focus_first = true }, .{})) {
+    switch (ui.popupMenu(@src(), &options, .{ .anchor = anchor, .focus_first = true }, .{})) {
         .none => {},
         .dismiss => m.context_rect = null,
         .chosen => |choice| {
@@ -288,7 +288,7 @@ fn table(m: *Model, w: f32, height: f32, rows: []const Row) void {
     const label = c.on_surface_variant;
     const right = w - 12;
     const traffic = right - @as(f32, if (right >= 1070) 548 else 455);
-    const top = 155;
+    const top = 120;
     ui.fill(0, top, w, height - top, 16, c.surface_container_lowest);
     var checked: usize = 0;
     for (rows) |row| {
@@ -327,28 +327,28 @@ pub fn draw(m: *Model, w: f32, h: f32) void {
     var enabled = status.profile.enabled;
     var mode: usize = @backingInt(status.profile.mode);
     const title = if (enabled and mode == 2) "Lockdown" else "Firewall";
-    ui.text(2, 4, 175, 50, .headline_medium, title, if (enabled and mode == 2) c.@"error" else c.on_surface);
-    if (md3.switchButton(@src(), &enabled, .{ .disabled = locked }, tagged(150, 5, 52, 48, "firewall"))) {
+    ui.text(2, 0, 146, 48, .headline_medium, title, if (enabled and mode == 2) c.@"error" else c.on_surface);
+    if (md3.switchButton(@src(), &enabled, .{ .disabled = locked }, tagged(148, 0, 52, 48, "firewall"))) {
         if (enabled and mode == 2) m.open(.lockdown, "") else m.edit(.{ .firewall = enabled });
     }
-    profiles(m, w - 208, 0, 208);
-    const mode_width: f32 = if (compact) 324 else 480;
+    profiles(m, w - 192, 0, 192);
+    const mode_width: f32 = if (compact) 310 else 448;
     const choices: []const []const u8 = if (compact) &.{ "Allow", "Ask", "Block all" } else &.{ "Click to block", "Ask to connect", "Block all" };
     var buttons: [3]md3.Segment = undefined;
     for (@as([]const []const u8, choices), &buttons) |name, *button| button.* = .{ .label = name };
     const config = md3.SegmentedButton{ .selection = .{ .single = &mode }, .show_check = false, .disabled = locked };
-    if (md3.segmentedButton(@src(), &buttons, config, tagged(0, 83, mode_width, 48, "firewall-mode"))) {
+    if (md3.segmentedButton(@src(), &buttons, config, tagged(0, 58, mode_width, 48, "firewall-mode"))) {
         if (mode == 2) m.open(.lockdown, "") else m.edit(.{ .mode = if (mode == 0) .allow else .ask });
     }
-    const filter_width: f32 = if (compact) 136 else 166;
-    const search_w = @min(310, w - mode_width - filter_width - 32);
-    const search_x = w - filter_width - search_w - 16;
-    _ = md3.textField(@src(), &m.search, .{ .style = .outlined, .label = "Find an app" }, tagged(search_x, 77, search_w, 58, "find-rule"));
-    _ = ui.choose(@src(), &.{ "All apps", "Allowed", "Blocked" }, &m.rule_filter, at(w - filter_width, 77, filter_width, 56));
-    if (ui.action(@src(), "Add rule", .tonal, locked, tagged(w - 346, 4, 122, 48, "add-rule"))) m.open(.rule, "");
+    const filter_width: f32 = if (compact) 132 else 156;
+    const search_w = @min(300, w - mode_width - filter_width - 28);
+    const search_x = w - filter_width - search_w - 12;
+    _ = ui.searchField(@src(), &m.search, "Find an app", tagged(search_x, 58, search_w, 48, "find-rule"));
+    _ = ui.choose(@src(), &.{ "All apps", "Allowed", "Blocked" }, &m.rule_filter, at(w - filter_width, 58, filter_width, 48));
+    if (ui.action(@src(), "Add rule", .tonal, locked, tagged(w - 324, 0, 120, 48, "add-rule"))) m.open(.rule, "");
     if (!compact) {
         const info = if (!status.can_edit) "Read only" else if (status.backend == .replay) "Simulation · no OS enforcement" else "SSH and control access protected";
-        ui.text(228, 4, w - 586, 50, .body_medium, info, c.on_surface_variant);
+        ui.text(218, 0, w - 554, 48, .body_medium, info, c.on_surface_variant);
     }
     const rows = Rows.collect(m) catch return;
     const editing = m.draft.count > 0;

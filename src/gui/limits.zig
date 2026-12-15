@@ -103,14 +103,14 @@ pub fn draw(m: *Model, width: f32, h: f32) void {
     const w = width - 12;
     const desc = if (!rate_available) "Hard cutoffs available · throttling unavailable" else "WAN data plans and transfer speeds";
     ui.heading("Limits", desc, w - 240);
-    @import("protect.zig").profiles(m, width - 208, 0, 208);
+    @import("protect.zig").profiles(m, width - 192, 6, 192);
     const columns: usize = if (w >= 1460) 3 else if (w >= 910) 2 else 1;
     const card_w = (w + 16) / f(columns) - 16;
     const n = (quotas.len + columns - 1) / columns;
     const lower = 72 + @max(96, f(n) * 234);
     const table_y = lower + 64;
     const table_h = 58 + @max(72, f(limits.len) * 72);
-    const scroll = dvui.scrollArea(@src(), .{}, at(0, 78, width, h - 78));
+    const scroll = dvui.scrollArea(@src(), .{}, at(0, 74, width, h - 74));
     defer scroll.deinit();
     const box = dvui.box(@src(), .{}, .{ .min_size_content = .{ .w = w, .h = table_y + table_h + 78 } });
     defer box.deinit();

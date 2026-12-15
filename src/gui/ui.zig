@@ -136,10 +136,34 @@ pub fn warning() u24 {
     return if (md3.currentTheme().dark) 0xffc26a else 0x895000;
 }
 
+pub const controls = @import("controls.zig");
+
+pub fn select(src: Source, items: []const md3.MenuItem, selected: *usize, config: controls.Dropdown, opts: dvui.Options) bool {
+    return controls.dropdown(src, items, selected, config, opts);
+}
+
 pub fn choose(src: Source, comptime names: []const []const u8, selected: *usize, opts: dvui.Options) bool {
     var items: [names.len]md3.MenuItem = undefined;
     for (names, &items) |value, *item| item.* = .{ .label = value };
-    return md3.dropdown(src, &items, selected, .{}, opts);
+    return controls.dropdown(src, &items, selected, .{}, opts);
+}
+
+pub fn chooseOnCard(src: Source, comptime names: []const []const u8, selected: *usize, opts: dvui.Options) bool {
+    var items: [names.len]md3.MenuItem = undefined;
+    for (names, &items) |value, *item| item.* = .{ .label = value };
+    return controls.dropdown(src, &items, selected, .{ .surface = .subtle }, opts);
+}
+
+pub fn searchField(src: Source, buffer: []u8, placeholder: []const u8, opts: dvui.Options) controls.SearchResult {
+    return controls.searchField(src, buffer, .{ .placeholder = placeholder }, opts);
+}
+
+pub fn pillTabs(src: Source, items: []const md3.Destination, selected: *usize, disabled: bool, opts: dvui.Options) bool {
+    return controls.pillTabs(src, items, selected, disabled, opts);
+}
+
+pub fn popupMenu(src: Source, items: []const md3.MenuItem, config: md3.Menu, opts: dvui.Options) md3.Menu.Result {
+    return controls.popupMenu(src, items, config, opts);
 }
 
 pub fn segment(src: Source, comptime names: []const []const u8, selected: *usize, opts: dvui.Options) bool {
