@@ -28,6 +28,7 @@ typedef int SOCKET;
 #endif
 #include <stdint.h>
 #include <stdbool.h>
+#include <stdatomic.h>
 #include <stdlib.h>
 #include <string.h>
 #include <stdio.h>
@@ -227,7 +228,8 @@ fail:
     return NULL;
 }
 void weir_unmap(void *ptr, size_t size, uintptr_t fd) { munmap(ptr,size); close((int)fd); }
-int weir_read(uintptr_t fd, int local, void *data, unsigned size) {
+void weir_shutdown(uintptr_t fd) { shutdown((int)fd,SHUT_RDWR); }
+int weir_read(uintptr_t fd, int local, void *data, unsigned size, const atomic_bool *interrupted) {
     int n;
     do n=recv((int)fd,data,size,0); while(n<0 && errno==EINTR);
     return n;
@@ -315,11 +317,12 @@ void *weir_map(const char *path,size_t size,int create,uintptr_t *handle) {
     return view;
 }
 void weir_unmap(void *ptr,size_t size,uintptr_t fd) { UnmapViewOfFile(ptr); CloseHandle((HANDLE)fd); }
-int weir_read(uintptr_t fd,int local,void *data,unsigned size) {
+void weir_shutdown(uintptr_t fd) { shutdown((SOCKET)fd,SD_BOTH); }
+int weir_read(uintptr_t fd,int local,void *data,unsigned size,const atomic_bool *interrupted) {
     if(!local)return recv((SOCKET)fd,data,size,0);
     DWORD n=0;
     uint64_t until=weir_millis()+4000;
-    while (weir_millis()<until) {
+    while (weir_millis()<until && !atomic_load(interrupted)) {
         DWORD available=0;
         if(!PeekNamedPipe((HANDLE)fd,NULL,0,NULL,&available,NULL)) return -1;
         if(available && ReadFile((HANDLE)fd,data,size,&n,NULL))return (int)n;

@@ -34,7 +34,8 @@ extern fn weir_accept_local(*usize, *c_int) usize;
 extern fn weir_pipe_role(usize) c_int;
 extern fn weir_map([*:0]const u8, usize, c_int, *usize) ?*Region;
 extern fn weir_unmap(*const Region, usize, usize) void;
-extern fn weir_read(usize, c_int, [*]u8, c_uint) c_int;
+extern fn weir_shutdown(usize) void;
+extern fn weir_read(usize, c_int, [*]u8, c_uint, *const std.atomic.Value(bool)) c_int;
 extern fn weir_write(usize, c_int, [*]const u8, c_uint) c_int;
 extern fn weir_close(usize, c_int) void;
 extern fn weir_remove_socket([*:0]const u8) void;
@@ -150,6 +151,7 @@ pub const Connection = struct {
     session: ?*Secure = null,
     peer: [64]u8 = @splat(0),
     role: c_int = 0,
+    pipe_interrupted: std.atomic.Value(bool) = .init(false),
 
     pub fn tcp(host: [:0]const u8, port: u16) !Connection {
         const fd = weir_tcp(host.ptr, port, 0);
@@ -176,16 +178,24 @@ pub const Connection = struct {
         weir_close(self.fd, @intFromBool(self.local));
     }
 
-    pub fn read(self: Connection, buf: []u8) !usize {
+    pub fn interrupt(self: *Connection) void {
+        if (windows and self.local) {
+            self.pipe_interrupted.store(true, .release);
+        } else {
+            weir_shutdown(self.fd);
+        }
+    }
+
+    pub fn read(self: *const Connection, buf: []u8) !usize {
         const n = if (self.session) |session|
             weir_tls_read(session, buf.ptr, buf.len)
         else
-            weir_read(self.fd, @intFromBool(self.local), buf.ptr, @intCast(buf.len));
+            weir_read(self.fd, @intFromBool(self.local), buf.ptr, @intCast(buf.len), &self.pipe_interrupted);
         if (n <= 0) return error.Disconnected;
         return @intCast(n);
     }
 
-    pub fn readAll(self: Connection, buf: []u8) !void {
+    pub fn readAll(self: *const Connection, buf: []u8) !void {
         var offset: usize = 0;
         const deadline = millis() + 8000;
         while (offset < buf.len) {

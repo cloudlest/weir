@@ -15,7 +15,8 @@ window: *dvui.Window,
 thread: ?std.Thread = null,
 lock: std.Io.Mutex = .init,
 host: Model.Text,
-stopping: std.atomic.Value(bool) = .init(false),
+stopping: std.Io.Event = .unset,
+active: ?*net.Connection = null,
 refresh: std.atomic.Value(bool) = .init(false),
 last_notice: u64 = 0,
 
@@ -24,7 +25,11 @@ pub fn start(self: *Notifications) !void {
 }
 
 pub fn stop(self: *Notifications) void {
-    self.stopping.store(true, .release);
+    const io = self.client.io;
+    self.stopping.set(io);
+    self.lock.lockUncancelable(io);
+    if (self.active) |connection| connection.interrupt();
+    self.lock.unlock(io);
     if (self.thread) |thread| thread.join();
 }
 
@@ -45,14 +50,23 @@ fn current(self: *Notifications) Model.Text {
 }
 
 fn run(self: *Notifications) void {
-    while (!self.stopping.load(.acquire)) {
+    while (!self.stopping.isSet()) {
         self.subscribe(self.current()) catch {
-            for (0..10) |_| {
-                if (self.stopping.load(.acquire)) return;
-                net.sleep(100);
-            }
+            self.stopping.waitTimeout(self.client.io, .{ .duration = .{
+                .raw = .fromSeconds(1),
+                .clock = .awake,
+            } }) catch |err| switch (err) {
+                error.Timeout => continue,
+                error.Canceled => return,
+            };
         };
     }
+}
+
+fn setActive(self: *Notifications, connection: ?*net.Connection) void {
+    self.lock.lockUncancelable(self.client.io);
+    defer self.lock.unlock(self.client.io);
+    self.active = connection;
 }
 
 fn subscribe(self: *Notifications, host: Model.Text) !void {
@@ -67,10 +81,14 @@ fn subscribe(self: *Notifications, host: Model.Text) !void {
     const request = api.Request{ .op = .watch, .query = .{ .events_only = true, .max = 64 } };
     try connection.send(.request, 1, try api.encode(allocator, request));
 
-    while (!self.stopping.load(.acquire)) {
+    self.setActive(&connection);
+    defer self.setActive(null);
+
+    while (!self.stopping.isSet()) {
         _ = arena.reset(.{ .retain_with_limit = 256 * 1024 });
 
         const response = try connection.response(allocator, .watch);
+        if (self.stopping.isSet()) return;
         if (!std.mem.eql(u8, host.slice(), self.current().slice())) return;
         if (!response.ok) return error.SubscriptionFailed;
 
@@ -128,6 +146,46 @@ fn show(allocator: Allocator, host: []const u8, event: api.Alert) !void {
     const safe = try escape(allocator, body.slice());
 
     if (weir_toast(title.ptr, safe.ptr) != 0) return error.NotificationFailed;
+}
+
+test "stopping notifications interrupts a silent watch" {
+    if (@import("builtin").os.tag == .windows) return error.SkipZigTest;
+
+    var desktop = try dvui.testing.init(.{});
+    defer desktop.deinit();
+    var dir = std.testing.tmpDir(.{});
+    defer dir.cleanup();
+    var buffer: [108]u8 = undefined;
+    const path = try std.mem.printSentinel(&buffer, ".zig-cache/tmp/{s}/control.sock", .{dir.sub_path}, 0);
+    var server = try net.Listener.local(path);
+    defer server.close();
+
+    var listener: Notifications = .{
+        .client = .{ .io = std.testing.io, .path = "", .socket = path },
+        .gpa = std.testing.allocator,
+        .window = desktop.window,
+        .host = .init("localhost"),
+    };
+    try listener.start();
+    var peer = blk: {
+        errdefer listener.stop();
+        const deadline = net.millis() + 2000;
+        while (net.millis() < deadline) {
+            if (server.accept()) |connection| break :blk connection;
+            net.sleep(1);
+        }
+        return error.WatchNotConnected;
+    };
+    defer peer.close();
+    {
+        errdefer listener.stop();
+        const request = try peer.receive(std.testing.allocator, true);
+        defer std.testing.allocator.free(request.payload);
+    }
+
+    const start_time = net.millis();
+    listener.stop();
+    try std.testing.expect(net.millis() - start_time < 500);
 }
 
 test "notification selection respects snooze and prioritizes approval over other alerts" {
