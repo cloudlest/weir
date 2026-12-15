@@ -65,6 +65,7 @@ fn run(context: *Context) !void {
     defer mapping.close();
     const store = try Store.open(path);
     defer store.close();
+    try store.refreshQuotas(a, net.now() -| options.seed);
     const server = try a.create(Server);
     server.* = .{
         .io = io,

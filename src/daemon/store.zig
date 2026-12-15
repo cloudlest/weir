@@ -152,6 +152,24 @@ fn saveSettings(self: Store, a: Allocator, settings: api.Settings) !void {
     try self.db.run("UPDATE state SET settings=?", .{json});
 }
 
+pub fn refreshQuotas(self: Store, a: Allocator, now: u64) !void {
+    const active = try self.load(a);
+    for (active.quotas) |quota| {
+        const start = quota.start(now);
+        try self.db.run("DELETE FROM ledger WHERE quota=? AND time<?", .{ quota.id, start });
+        const total = try self.db.integer("SELECT coalesce(sum(amount),0) FROM ledger WHERE quota=?", .{quota.id});
+        const used: u64 = @intCast(total);
+        try self.db.run("UPDATE quotas SET used=?,stage=?,start=? WHERE id=?", .{ used, quota.evaluate(used), start, quota.id });
+    }
+}
+
+pub fn otherQuotas(self: Store, a: Allocator) ![]policy.Quota {
+    return self.db.rows(policy.Quota, a,
+        \\SELECT id,app,direction,bytes,cycle,rolling,seconds,warning,urgent,action,fallback_mbps,used,stage
+        \\FROM quotas WHERE profile<>(SELECT active FROM state) ORDER BY id
+    , .{});
+}
+
 fn defineQuota(self: Store, q: policy.Quota, now: u64) !void {
     const args = .{ q.app, q.direction, q.bytes, q.cycle, q.rolling, q.seconds, q.warning, q.urgent, q.action, q.fallback_mbps };
     if (q.id == 0) {
@@ -173,15 +191,17 @@ fn defineQuota(self: Store, q: policy.Quota, now: u64) !void {
             .out => "up",
             .both => "down+up",
         };
-        const filter = if (std.mem.eql(u8, q.app, "*")) "" else q.app;
+        const cgroup = if (mem.startsWith(u8, q.app, "cgroup:")) try std.fmt.parseInt(u64, q.app[7..], 10) else 0;
+        const filter = if (cgroup != 0 or mem.eql(u8, q.app, "*")) "" else q.app;
         const range = history.Range.init(.{ .from = start, .to = now, .app = filter, .scope = .wan }, now);
         var buf: [2048]u8 = undefined;
         const sql = try std.fmt.bufPrint(&buf,
-            \\INSERT INTO ledger(quota,time,amount) SELECT ?12,t.time,sum({s})
-        ++ history.selection ++ " GROUP BY t.time", .{sum});
-        try self.db.run(sql, range.params() ++ .{id});
+            \\INSERT INTO ledger(quota,time,amount) SELECT ?12,max(t.time,?1),sum({s})
+        ++ history.selection ++ " AND (?13=0 OR t.cgroup=?13) GROUP BY max(t.time,?1)", .{sum});
+        try self.db.run(sql, range.params() ++ .{ id, @as(i64, @bitCast(cgroup)) });
     }
-    const used: u64 = @intCast(try self.db.integer("SELECT coalesce(sum(amount),0) FROM ledger WHERE quota=? AND time>=?", .{ id, start }));
+    try self.db.run("DELETE FROM ledger WHERE quota=? AND time<?", .{ id, start });
+    const used: u64 = @intCast(try self.db.integer("SELECT coalesce(sum(amount),0) FROM ledger WHERE quota=?", .{id}));
     try self.db.run("UPDATE quotas SET start=?,used=?,stage=? WHERE id=?", .{ start, used, q.evaluate(used), id });
 }
 
@@ -248,10 +268,13 @@ pub fn stage(self: Store, a: Allocator, request: api.Request, now: u64, access: 
     if (before.settings.locked and access != .admin) return error.AdminRequired;
     var settings = before.settings;
     var audited = false;
+    var switched = false;
     for (request.changes) |edit| {
         try self.applyOne(a, edit, now, &settings, access);
         if (edit != .mark and edit != .snooze) audited = true;
+        if (edit == .switch_profile) switched = true;
     }
+    if (switched) try self.refreshQuotas(a, now);
     if (audited) {
         const message = try std.fmt.allocPrint(a, "Applied {s} ({d} changes)", .{ @tagName(request.changes[0]), request.changes.len });
         _ = try self.alert(.{ .time = now, .kind = .policy, .message = message });
@@ -259,6 +282,7 @@ pub fn stage(self: Store, a: Allocator, request: api.Request, now: u64, access: 
     try self.db.exec("UPDATE state SET revision=revision+1");
     const replacement = try self.load(a);
     if (replacement.rules.len > 4096 or replacement.limits.len > 1024 or replacement.quotas.len > 512) return error.PolicyTooLarge;
+    if (try self.db.integer("SELECT count(*) FROM quotas", .{}) > 2048) return error.PolicyTooLarge;
     return replacement;
 }
 

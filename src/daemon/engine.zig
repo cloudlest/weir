@@ -170,7 +170,7 @@ const Batch = struct {
         }
     }
 
-    fn account(self: *Batch, quota: *policy.Quota, amount: u64) !void {
+    fn account(self: *Batch, quota: *policy.Quota, amount: u64, active: bool) !void {
         const db = self.store.db;
         const now = self.tick.time;
         const start = quota.start(now);
@@ -187,6 +187,7 @@ const Batch = struct {
         quota.used = (quota.used -| expired) +| amount;
         quota.stage = quota.evaluate(quota.used);
         if (amount != 0 or expired != 0 or prior != quota.stage) try db.run("UPDATE quotas SET used=?,stage=?,start=? WHERE id=?", .{ quota.used, quota.stage, start, quota.id });
+        if (!active) return;
         if ((prior == .reached) != (quota.stage == .reached)) self.changed = true;
         if (@backingInt(quota.stage) > @backingInt(prior)) {
             const text = try std.fmt.allocPrint(self.a, "{s} {s} quota {s} · {d} of {d} bytes", .{
@@ -201,13 +202,6 @@ const Batch = struct {
         }
     }
 };
-
-fn scopeMatches(app: []const u8, f: Flow) bool {
-    if (mem.eql(u8, app, "*") or mem.eql(u8, app, f.app)) return true;
-    if (!mem.startsWith(u8, app, "cgroup:")) return false;
-    const id = std.fmt.parseInt(u64, app[7..], 10) catch return false;
-    return f.cgroup == id;
-}
 
 pub fn ingest(self: *Engine, a: Allocator, now: u64, flows: []const Flow, idle: bool) !Result {
     const db = self.store.db;
@@ -235,12 +229,33 @@ pub fn ingest(self: *Engine, a: Allocator, now: u64, flows: []const Flow, idle: 
         try batch.emit("", .away, .info, summary);
         away = .{};
     }
-    for (batch.config.quotas) |*quota| {
-        var amount: u64 = 0;
+    const inactive = try self.store.otherQuotas(a);
+    if (batch.config.quotas.len + inactive.len != 0) {
+        var usage: std.StringHashMapUnmanaged(Bytes) = .empty;
+        var groups: std.AutoHashMapUnmanaged(u64, Bytes) = .empty;
+        var all: Bytes = .{};
         for (flows) |f| {
-            if (!f.lan and scopeMatches(quota.app, f)) amount +|= f.bytes().total(quota.direction);
+            if (f.lan) continue;
+            all.add(f.bytes());
+            const app = try usage.getOrPut(a, f.app);
+            if (!app.found_existing) app.value_ptr.* = .{};
+            app.value_ptr.add(f.bytes());
+            if (f.cgroup != 0) {
+                const group = try groups.getOrPut(a, f.cgroup);
+                if (!group.found_existing) group.value_ptr.* = .{};
+                group.value_ptr.add(f.bytes());
+            }
         }
-        try batch.account(quota, amount);
+        // Profile changes select enforcement. WAN bytes continue to count against the same plan while another profile is active.
+        for ([_][]policy.Quota{ batch.config.quotas, inactive }, 0..) |quotas, i| {
+            for (quotas) |*quota| {
+                const bytes = if (mem.eql(u8, quota.app, "*")) all else if (mem.startsWith(u8, quota.app, "cgroup:")) blk: {
+                    const group = try std.fmt.parseInt(u64, quota.app[7..], 10);
+                    break :blk groups.get(group) orelse Bytes{};
+                } else usage.get(quota.app) orelse Bytes{};
+                try batch.account(quota, bytes.total(quota.direction), i == 0);
+            }
+        }
     }
     for (batch.config.sanctions) |s| {
         if (s.until <= now) {
@@ -402,4 +417,39 @@ test "prompts preserve direction and ignore dashboard time and host filters" {
     try std.testing.expectEqual(2, pending.len);
     try std.testing.expect(pending[0].inbound.?);
     try std.testing.expect(!pending[1].inbound.?);
+}
+
+test "offline profiles retain WAN usage and expire old cutoffs before the next activation" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const region = try a.create(core.telemetry.Region);
+    region.init();
+    var e = Engine{ .store = try Store.open(":memory:"), .region = region };
+    defer e.store.close();
+    var f = Flow{ .time = 10, .app = "/bin/test", .cgroup = 55, .protocol = "HTTPS", .ip = "192.0.2.1", .up = 50 };
+    _ = try e.ingest(a, 10, &.{f}, false);
+    const plan = policy.Quota{ .app = "cgroup:55", .bytes = 100, .action = .cutoff, .rolling = true, .cycle = .custom, .seconds = 5 };
+    const defined = try e.store.stage(a, .{ .op = .apply, .changes = &.{.{ .quota = plan }} }, 10, .admin);
+    try e.store.db.exec("COMMIT");
+    try std.testing.expectEqual(50, defined.quotas[0].used);
+    const work = api.Request{ .op = .apply, .changes = &.{.{ .switch_profile = "Work" }} };
+    const home = api.Request{ .op = .apply, .changes = &.{.{ .switch_profile = "Home" }} };
+    _ = try e.store.stage(a, work, 11, .admin);
+    try e.store.db.exec("COMMIT");
+    const other = try e.ingest(a, 11, &.{f}, false);
+    try std.testing.expect(!other.changed);
+    try std.testing.expectEqual(0, other.tick.quota_bytes);
+    f.lan = true;
+    _ = try e.ingest(a, 12, &.{f}, false);
+    const stopped = try e.store.stage(a, home, 13, .admin);
+    try e.store.db.exec("COMMIT");
+    try std.testing.expectEqual(100, stopped.quotas[0].used);
+    try std.testing.expect((try stopped.guard(plan.app, false, 13)).cutoff);
+    _ = try e.store.stage(a, work, 14, .admin);
+    try e.store.db.exec("COMMIT");
+    const cleared = try e.store.stage(a, home, 20, .admin);
+    try e.store.db.exec("COMMIT");
+    try std.testing.expectEqual(0, cleared.quotas[0].used);
+    try std.testing.expect(!(try cleared.guard(plan.app, false, 20)).cutoff);
 }
