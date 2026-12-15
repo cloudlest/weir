@@ -7,6 +7,8 @@ const tracking = core.tracking;
 const Allocator = std.mem.Allocator;
 const Probe = @This();
 const linux = @import("builtin").os.tag == .linux;
+const windows = @import("builtin").os.tag == .windows;
+const supported = linux or windows;
 const Handle = opaque {};
 const Sink = *const fn (*Probe, *const Record, ?[*]const u8, u32) callconv(.c) void;
 
@@ -87,14 +89,14 @@ fn database(io: std.Io, a: Allocator, path: []const u8) !?core.geo.Database {
 }
 
 pub fn open(init: std.process.Init, options: Config, config: Store.Config, now: u64) !*Probe {
-    if (!linux) return error.ProbeUnavailable;
-    const image = @embedFile("weir.bpf.o");
+    if (!supported) return error.ProbeUnavailable;
+    const image = if (linux) @embedFile("weir.bpf.o") else "";
     const a = init.arena.allocator();
     const p = try a.create(Probe);
-    const handle = probe_open(image, image.len, 0) orelse return error.ProbeUnavailable;
+    const handle = probe_open(image, image.len, @intFromBool(options.windivert)) orelse return error.ProbeUnavailable;
     errdefer probe_close(handle);
     p.* = .{
-        .backend = .ebpf,
+        .backend = if (linux) .ebpf else .etw,
         .handle = handle,
         .control = options.port,
         .names = .{},
@@ -109,7 +111,7 @@ pub fn open(init: std.process.Init, options: Config, config: Store.Config, now: 
 }
 
 pub fn close(self: *Probe) void {
-    if (linux) probe_close(self.handle);
+    if (supported) probe_close(self.handle);
     self.window.deinit();
 }
 
@@ -151,7 +153,7 @@ fn compile(a: Allocator, config: Store.Config, now: u64) !Rules {
 }
 
 pub fn replace(self: *Probe, a: Allocator, config: Store.Config, now: u64) !void {
-    if (!linux) return error.ProbeUnavailable;
+    if (!supported) return error.ProbeUnavailable;
     const settings = config.settings;
     var options: Options = .{
         .mode = if (config.profile.enabled) @as(u8, @backingInt(config.profile.mode)) + 1 else 0,
@@ -162,6 +164,7 @@ pub fn replace(self: *Probe, a: Allocator, config: Store.Config, now: u64) !void
     options.management[1] = self.control;
     @memcpy(options.management[2..][0..settings.extra_management.len], settings.extra_management);
     var rows = try compile(a, config, now);
+    try prepareBackend(self.backend, config, &rows);
     errdefer probe_cancel(self.handle);
     if (probe_begin(self.handle, &options) != 0) return error.PolicyUnavailable;
     var it = rows.iterator();
@@ -179,7 +182,7 @@ pub fn replace(self: *Probe, a: Allocator, config: Store.Config, now: u64) !void
 }
 
 pub fn rollback(self: *Probe, settings: api.Settings) !void {
-    if (linux and probe_rollback(self.handle) != 0) return error.PolicyRollbackFailed;
+    if (supported and probe_rollback(self.handle) != 0) return error.PolicyRollbackFailed;
     self.dns = settings.dns;
     self.sni = settings.sni;
 }
@@ -239,7 +242,7 @@ fn add(self: *Probe, record: *const Record) !void {
 }
 
 pub fn poll(self: *Probe, now: u64, flush: bool) !void {
-    if (!linux) return error.ProbeUnavailable;
+    if (!supported) return error.ProbeUnavailable;
     self.now = now;
     if (probe_poll(self.handle, self, accept, @intFromBool(flush), &self.lost) != 0) return error.ProbeReadFailed;
 }
@@ -286,4 +289,43 @@ test "publish independent application, cgroup and WAN controls with correct dire
     try std.testing.expectEqual([2]u64{ 625000, 0 }, rows.get("/app").?.rate);
     try std.testing.expectEqual([2]u64{ 0, 1000000 }, rows.get("cgroup:5").?.rate);
     try std.testing.expectEqual([2]u8{ 1, 0 }, rows.get("*").?.cutoff);
+}
+
+fn prepareBackend(backend: api.Backend, config: Store.Config, rows: *Rules) !void {
+    if (backend != .etw and backend != .windivert) return;
+    for (config.quotas) |q| {
+        if (std.mem.startsWith(u8, q.app, "cgroup:")) return error.CgroupUnavailable;
+    }
+    var it = rows.iterator();
+    while (it.next()) |item| {
+        if (std.mem.startsWith(u8, item.key_ptr.*, "cgroup:")) return error.CgroupUnavailable;
+        if (backend == .windivert) continue;
+        const row = item.value_ptr;
+        if (row.rate[0] != 0 or row.rate[1] != 0) return error.RateUnavailable;
+        for (0..2) |i| {
+            if (row.fallback[i] == 0) continue;
+            row.cutoff[i] = 1;
+            row.fallback[i] = 0;
+        }
+    }
+}
+
+test "driverless Windows rejects speed caps and turns reached fallback caps into hard WAN stops" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const store = try Store.open(":memory:");
+    defer store.close();
+    const config = try store.load(a);
+    var rows: Rules = .empty;
+    const app = try entry(&rows, a, "*");
+    app.fallback[1] = 125000;
+    try prepareBackend(.etw, config, &rows);
+    try std.testing.expectEqual([2]u8{ 0, 1 }, app.cutoff);
+    try std.testing.expectEqual([2]u64{ 0, 0 }, app.fallback);
+    app.rate[0] = 10;
+    try std.testing.expectError(error.RateUnavailable, prepareBackend(.etw, config, &rows));
+    try prepareBackend(.windivert, config, &rows);
+    _ = try entry(&rows, a, "cgroup:5");
+    try std.testing.expectError(error.CgroupUnavailable, prepareBackend(.windivert, config, &rows));
 }

@@ -16,3 +16,9 @@ pub fn linux(b: *std.Build, daemon: *std.Build.Module) void {
     daemon.linkSystemLibrary("bpf", .{});
     b.step("bpf", "Compile the Linux CO-RE programs").dependOn(&compile.step);
 }
+
+pub fn windows(b: *std.Build, daemon: *std.Build.Module) void {
+    daemon.addCSourceFile(.{ .file = b.path("src/probe/windows.c") });
+    daemon.addCSourceFile(.{ .file = b.path("src/probe/wfp.c") });
+    for ([_][]const u8{ "fwpuclnt", "tdh", "advapi32", "ws2_32" }) |lib| daemon.linkSystemLibrary(lib, .{});
+}
