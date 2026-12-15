@@ -32,7 +32,10 @@ pub fn add(b: *Build, core: *Module, transport: *Module, tests: *Build.Step) voi
     const modules: Modules = .{ .core = core, .transport = transport, .world = atlas };
     const desktop = modules.frontend(b, "src/gui/main.zig", graphics, md3);
     const app = b.addExecutable(.{ .name = "weir-gui", .root_module = desktop });
-    if (target.result.os.tag == .windows) app.subsystem = .windows;
+    if (target.result.os.tag == .windows) {
+        app.subsystem = .windows;
+        desktop.addWin32ResourceFile(.{ .file = b.path("packaging/weir.rc") });
+    }
     b.installArtifact(app);
     b.step("gui", "Build the native desktop client").dependOn(&b.addInstallArtifact(app, .{}).step);
     const unit = b.addTest(.{ .root_module = modules.frontend(b, "src/gui/tests.zig", testing, md3_testing) });

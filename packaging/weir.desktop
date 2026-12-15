@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Weir
+Comment=Network monitor and traffic policy manager
+Exec=weir-gui
+Icon=weir
+Terminal=false
+Categories=System;Network;Monitor;
+Keywords=network;firewall;bandwidth;monitor;traffic;
+StartupWMClass=weir
