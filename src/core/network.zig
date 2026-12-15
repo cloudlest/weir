@@ -1,4 +1,5 @@
 const std = @import("std");
+
 const mem = std.mem;
 
 pub const Address = extern struct {
@@ -25,9 +26,12 @@ pub const Address = extern struct {
     pub fn local(self: Address) bool {
         const b = &self.bytes;
         if (!self.isV4()) {
-            return mem.readInt(u128, b, .big) <= 1 or b[0] & 0xfe == 0xfc or
-                (b[0] == 0xfe and b[1] & 0xc0 == 0x80) or b[0] == 0xff;
+            return mem.readInt(u128, b, .big) <= 1 or
+                b[0] & 0xfe == 0xfc or
+                (b[0] == 0xfe and b[1] & 0xc0 == 0x80) or
+                b[0] == 0xff;
         }
+
         return switch (b[12]) {
             0, 10, 127, 224...239 => true,
             100 => b[13] & 0xc0 == 64,
@@ -75,6 +79,7 @@ pub fn service(protocol: u8, port: u16) []const u8 {
 
 pub fn validHost(name: []const u8) bool {
     if (name.len == 0 or name.len > 253) return false;
+
     var labels = mem.splitScalar(u8, name, '.');
     while (labels.next()) |label| {
         if (label.len == 0 or label.len > 63) return false;
@@ -83,6 +88,7 @@ pub fn validHost(name: []const u8) bool {
             if (!std.ascii.isAlphanumeric(c) and c != '-' and c != '_') return false;
         }
     }
+
     return true;
 }
 
@@ -90,11 +96,13 @@ pub fn matches(host: []const u8, ip: []const u8, blocked: []const u8) bool {
     var entries = mem.tokenizeAny(u8, blocked, ", \n\r\t");
     while (entries.next()) |entry| {
         if (std.ascii.eqlIgnoreCase(ip, entry) or std.ascii.eqlIgnoreCase(host, entry)) return true;
+
         const domain = if (mem.startsWith(u8, entry, "*.")) entry[2..] else entry;
         if (host.len <= domain.len) continue;
         const start = host.len - domain.len;
         if (host[start - 1] == '.' and std.ascii.eqlIgnoreCase(host[start..], domain)) return true;
     }
+
     return false;
 }
 
@@ -123,6 +131,7 @@ const Cursor = struct {
         var part = self.*;
         var jumped = false;
         var len: usize = 0;
+
         for (0..128) |_| {
             const n = try part.read(u8);
             if (n & 0xc0 == 0xc0) {
@@ -133,21 +142,25 @@ const Cursor = struct {
                 part.pos = ptr;
                 continue;
             }
+
             if (n == 0) {
                 if (!jumped) self.pos = part.pos;
                 if (!validHost(buffer[0..len])) return error.InvalidName;
                 return buffer[0..len];
             }
+
             if (n > 63 or len + n + @as(usize, @intFromBool(len > 0)) > buffer.len) return error.InvalidName;
             if (len != 0) {
                 buffer[len] = '.';
                 len += 1;
             }
+
             const label = try part.take(n);
             if (mem.findScalar(u8, label, '.') != null) return error.InvalidName;
             _ = std.ascii.lowerString(buffer[len..], label);
             len += n;
         }
+
         return error.InvalidPointer;
     }
 };
@@ -169,8 +182,10 @@ pub const Dns = struct {
         _ = try c.read(u16);
         const flags = try c.read(u16);
         if (flags & 0x7a0f != 0 or try c.read(u16) != 1) return error.InvalidQuestion;
+
         const count = try c.read(u16);
         _ = try c.take(4);
+
         var result: Dns = .{};
         result.len = (try c.name(&result.host)).len;
         _ = try c.take(4);
@@ -185,24 +200,29 @@ pub const Dns = struct {
             const class = try c.read(u16);
             const ttl = try c.read(u32);
             const n = try c.read(u16);
+
             var rdata = c;
             const payload = try c.take(n);
             if (class != 1 or !mem.eql(u8, expected, label)) continue;
+
             if (kind == 5) {
                 expected = try rdata.name(&alias);
                 if (rdata.pos != c.pos) return error.InvalidName;
                 continue;
             }
+
             const addr: Address = if (kind == 1 and n == 4)
                 Address.fromV4(payload[0..4].*)
             else if (kind == 28 and n == 16)
                 .{ .bytes = payload[0..16].* }
             else
                 continue;
+
             result.records[result.count] = .{ .ip = addr, .ttl = @min(86400, ttl) };
             result.count += 1;
             if (result.count == result.records.len) break;
         }
+
         return result;
     }
 };
@@ -211,18 +231,22 @@ pub fn sni(data: []const u8) ![]const u8 {
     var tcp: Cursor = .{ .data = data };
     if (try tcp.read(u8) != 22 or try tcp.read(u8) != 3) return error.NotTls;
     _ = try tcp.read(u8);
+
     var record = try tcp.vector(u16);
     if (try record.read(u8) != 1) return error.NotClientHello;
+
     var hello = try record.vector(u24);
     _ = try hello.take(34);
     _ = try hello.vector(u8);
     _ = try hello.vector(u16);
     _ = try hello.vector(u8);
+
     var extensions = try hello.vector(u16);
     while (extensions.pos < extensions.data.len) {
         const kind = try extensions.read(u16);
         var ext = try extensions.vector(u16);
         if (kind != 0) continue;
+
         var names = try ext.vector(u16);
         while (names.pos < names.data.len) {
             const name_type = try names.read(u8);
@@ -230,19 +254,31 @@ pub fn sni(data: []const u8) ![]const u8 {
             if (name_type == 0 and validHost(entry.data)) return entry.data;
         }
     }
+
     return error.MissingName;
 }
 
 test "local accounting classifies v4-mapped addresses and scoped IPv6" {
-    for ([_][]const u8{ "127.1.1.1", "192.168.6.3", "::ffff:10.4.5.6", "::1", "fd00::1", "fe80::2", "172.31.0.2" }) |ip| {
+    const locals = [_][]const u8{
+        "127.1.1.1",
+        "192.168.6.3",
+        "::ffff:10.4.5.6",
+        "::1",
+        "fd00::1",
+        "fe80::2",
+        "172.31.0.2",
+    };
+    for (locals) |ip| {
         try std.testing.expect((try Address.parse(ip)).local());
     }
+
     for ([_][]const u8{ "172.32.1.1", "2001:db8::123", "192.0.2.18" }) |ip| {
         const addr = try Address.parse(ip);
         try std.testing.expect(!addr.local());
         var buf: [64]u8 = undefined;
         try std.testing.expectEqualStrings(ip, try std.fmt.bufPrint(&buf, "{f}", .{addr}));
     }
+
     try std.testing.expect(matches("A.device.EXAMPLE", "", "device.example"));
     try std.testing.expect(!matches("notdevice.example", "", "device.example"));
 }
@@ -252,11 +288,13 @@ test "compressed DNS replies yield bounded A and AAAA records" {
         "\x03Api\x07example\x00\x00\x01\x00\x01" ++
         "\xc0\x0c\x00\x01\x00\x01\x00\x00\x00\x3c\x00\x04\xc0\x00\x02\x01" ++
         "\xc0\x0c\x00\x1c\x00\x01\xff\xff\xff\xff\x00\x10" ++ @as([15]u8, @splat(0)) ++ "\x01";
+
     const decoded = try Dns.parse(response);
     try std.testing.expectEqualStrings("api.example", decoded.hostname());
     try std.testing.expectEqual(2, decoded.count);
     try std.testing.expectEqual(60, decoded.records[0].ttl);
     try std.testing.expectEqual(86400, decoded.records[1].ttl);
+
     for (0..response.len) |n| {
         _ = Dns.parse(response[0..n]) catch continue;
         return error.AcceptedTruncation;

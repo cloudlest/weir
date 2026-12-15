@@ -23,11 +23,135 @@ const pages = [_]md3.Destination{
     .{ .label = "Alerts", .tag = "Alerts", .icon = glyph("Alerts", icons.bell) },
     .{ .label = "Settings", .tag = "Settings", .icon = glyph("Settings", icons.cog) },
 };
+
 const tabs = [_]md3.Destination{
     .{ .label = "Graph", .tag = "Graph" },
     .{ .label = "Usage", .tag = "Usage" },
     .{ .label = "Geo map", .tag = "Geo map" },
 };
+
+const facet_labels = [_][]const u8{
+    "All traffic",
+    "Apps",
+    "Traffic type",
+    "Paths",
+    "Hosts",
+    "Countries",
+};
+
+fn isDirectHost(hosts: []const @import("transport").profiles.Host, name: []const u8) bool {
+    if (std.ascii.eqlIgnoreCase(name, "localhost")) return false;
+    for (hosts) |host| {
+        if (ui.eql(host.name, name)) return false;
+    }
+    return true;
+}
+
+fn titleLeading(m: *Model, bar: anytype) void {
+    const c = ui.colors();
+    const slot = bar.leading();
+    defer slot.deinit();
+
+    ui.fill(14, 12, 36, 36, 12, c.primary);
+    ui.icon(20, 18, 24, icons.water, c.on_primary);
+    ui.text(60, 12, 62, 36, .headline_small, "Weir", c.on_surface);
+
+    const hosts = m.data.hosts;
+    const name = m.active_host.slice();
+    const direct = isDirectHost(hosts, name);
+    const total = hosts.len + 2 + @as(usize, @intFromBool(direct));
+    const list = ui.arena().alloc(md3.MenuItem, total) catch @panic("Out of memory");
+
+    var selected: usize = 0;
+    list[0] = .{ .label = "Localhost", .icon = glyph("Local", icons.laptop) };
+    for (hosts, 1..) |host, i| {
+        list[i] = .{
+            .label = host.name,
+            .supporting = host.address,
+            .icon = glyph("Remote", icons.network),
+        };
+        if (ui.eql(host.name, name)) selected = i;
+    }
+
+    if (direct) {
+        selected = hosts.len + 1;
+        list[selected] = .{ .label = name, .icon = glyph("Remote", icons.network) };
+    }
+    list[list.len - 1] = .{ .label = "Manage servers", .icon = glyph("Settings", icons.cog) };
+
+    const host_icon = glyph("Host", if (selected == 0) icons.laptop else icons.network);
+    const cfg: ui.controls.Dropdown = .{
+        .surface = .tonal,
+        .disabled = m.busy,
+        .leading = host_icon,
+        .visual_height = 36,
+        .radius = 18,
+    };
+
+    if (ui.select(@src(), list, &selected, cfg, at(130, 6, 178, 48).override(.{ .tag = "host" }))) {
+        if (selected == list.len - 1) {
+            m.page = @backingInt(Model.Page.settings);
+            m.settings_tab = 2;
+        } else if (selected <= hosts.len) {
+            const target = if (selected == 0) "localhost" else hosts[selected - 1].name;
+            m.resetHost(target);
+        }
+        m.changed = true;
+    }
+}
+
+fn statusLabel(m: *const Model, s: core.api.Status) []const u8 {
+    const mode = switch (s.backend) {
+        .offline => if (m.data.problem == null) "Connecting" else "Disconnected",
+        .replay => "Replay · simulation",
+        else => blk: {
+            if (!s.profile.enabled) break :blk "Firewall off";
+            if (s.profile.mode == .lockdown) break :blk "Lockdown";
+            break :blk "Firewall active";
+        },
+    };
+
+    if (s.backend != .offline and !s.can_edit) {
+        const base = if (s.backend == .replay) "Replay" else mode;
+        return ui.fmt("{s} · Read only", .{base});
+    }
+    return mode;
+}
+
+fn titleCenter(m: *const Model, bar: anytype) void {
+    const c = ui.colors();
+    const slot = bar.center();
+    defer slot.deinit();
+
+    const s = m.status();
+    const blocked = s.profile.enabled and s.profile.mode == .lockdown and s.enforcing;
+    const bg = if (blocked) c.error_container else c.surface_container_high;
+    const ink = if (blocked) c.on_error_container else c.on_surface_variant;
+
+    ui.pill(10, 17, 170, statusLabel(m, s), bg, ink);
+    ui.fill(20, 27, 7, 7, 4, if (s.enforcing) c.primary else ui.warning());
+}
+
+fn titleTrailing(m: *Model, bar: anytype) void {
+    const slot = bar.trailing();
+    defer slot.deinit();
+
+    const s = m.status();
+    const snooze_tip = if (s.snoozed) "Resume alerts" else "Snooze alerts for 24 hours";
+    if (ui.iconButton(@src(), 0, 8, snooze_tip, icons.notifications_off, "snooze", s.snoozed)) {
+        m.edit(.{ .snooze = !s.snoozed });
+    }
+
+    if (ui.iconButton(@src(), 48, 8, "Incognito history", icons.eye_with_line, "incognito", s.incognito)) {
+        m.edit(.{ .privacy = .{ .app = "*", .enabled = !s.incognito } });
+    }
+
+    const dark = m.preferences.dark;
+    const theme_icon = if (dark) icons.light_up else icons.moon;
+    if (ui.iconButton(@src(), 96, 8, "Switch theme", theme_icon, "theme", null)) {
+        m.preferences.dark = !dark;
+    }
+}
 
 fn title(m: *Model, state: Frame) md3.TitleBar.Result {
     const c = ui.colors();
@@ -45,78 +169,55 @@ fn title(m: *Model, state: Frame) md3.TitleBar.Result {
         .restore = .{ .visible = state.custom, .tag = "restore" },
         .close = .{ .visible = state.custom, .tag = "close" },
     }, .{ .tag = "title-bar" });
-    {
-        const slot = bar.leading();
-        defer slot.deinit();
-        ui.fill(14, 12, 36, 36, 12, c.primary);
-        ui.icon(20, 18, 24, icons.water, c.on_primary);
-        ui.text(60, 12, 62, 36, .headline_small, "Weir", c.on_surface);
-        const hosts = m.data.hosts;
-        const name = m.active_host.slice();
-        const direct = !std.ascii.eqlIgnoreCase(name, "localhost") and for (hosts) |host| {
-            if (ui.eql(host.name, name)) break false;
-        } else true;
-        const list = ui.arena().alloc(md3.MenuItem, hosts.len + 2 + @as(usize, @intFromBool(direct))) catch @panic("Out of memory");
-        var selected: usize = 0;
-        list[0] = .{ .label = "Localhost", .icon = glyph("Local", icons.laptop) };
-        for (hosts, 1..) |host, i| {
-            list[i] = .{ .label = host.name, .supporting = host.address, .icon = glyph("Remote", icons.network) };
-            if (ui.eql(host.name, m.active_host.slice())) selected = i;
-        }
-        if (direct) {
-            selected = hosts.len + 1;
-            list[selected] = .{ .label = name, .icon = glyph("Remote", icons.network) };
-        }
-        list[list.len - 1] = .{ .label = "Manage servers", .icon = glyph("Settings", icons.cog) };
-        const host_icon = glyph("Host", if (selected == 0) icons.laptop else icons.network);
-        const host_cfg: ui.controls.Dropdown = .{ .surface = .tonal, .disabled = m.busy, .leading = host_icon, .visual_height = 36, .radius = 18 };
-        if (ui.select(@src(), list, &selected, host_cfg, at(130, 6, 178, 48).override(.{ .tag = "host" }))) {
-            if (selected == list.len - 1) {
-                m.page = @backingInt(Model.Page.settings);
-                m.settings_tab = 2;
-            } else if (selected <= hosts.len) m.resetHost(if (selected == 0) "localhost" else hosts[selected - 1].name);
-            m.changed = true;
-        }
-    }
-    {
-        const slot = bar.center();
-        defer slot.deinit();
-        const s = m.status();
-        const mode = switch (s.backend) {
-            .offline => if (m.data.problem == null) "Connecting" else "Disconnected",
-            .replay => "Replay · simulation",
-            else => if (s.profile.mode == .lockdown and s.profile.enabled) "Lockdown" else if (s.profile.enabled) "Firewall active" else "Firewall off",
-        };
-        const status = if (s.backend != .offline and !s.can_edit) ui.fmt("{s} · Read only", .{if (s.backend == .replay) "Replay" else mode}) else mode;
-        const blocked = s.profile.enabled and s.profile.mode == .lockdown and s.enforcing;
-        const bg = if (blocked) c.error_container else c.surface_container_high;
-        const ink = if (blocked) c.on_error_container else c.on_surface_variant;
-        ui.pill(10, 17, 170, status, bg, ink);
-        ui.fill(20, 27, 7, 7, 4, if (s.enforcing) c.primary else ui.warning());
-    }
-    {
-        const slot = bar.trailing();
-        defer slot.deinit();
-        const status = m.status();
-        const snooze = if (status.snoozed) "Resume alerts" else "Snooze alerts for 24 hours";
-        if (ui.iconButton(@src(), 0, 8, snooze, icons.notifications_off, "snooze", status.snoozed)) m.edit(.{ .snooze = !status.snoozed });
-        if (ui.iconButton(@src(), 48, 8, "Incognito history", icons.eye_with_line, "incognito", status.incognito)) {
-            m.edit(.{ .privacy = .{ .app = "*", .enabled = !status.incognito } });
-        }
-        const dark = m.preferences.dark;
-        if (ui.iconButton(@src(), 96, 8, "Switch theme", if (dark) icons.light_up else icons.moon, "theme", null)) m.preferences.dark = !dark;
-    }
+
+    titleLeading(m, &bar);
+    titleCenter(m, &bar);
+    titleTrailing(m, &bar);
     return bar.end();
 }
 
-fn monitor(m: *Model, w: f32, h: f32) void {
-    const c = ui.colors();
+fn monitorFacetPicker(m: *Model, w: f32) void {
+    if (ui.choose(@src(), &facet_labels, &m.facet, at(w - 324, 0, 156, 48))) {
+        m.filter = .{};
+        m.timeline = .{};
+        m.changed = true;
+    }
+    if (m.facet == 0) return;
+
+    const groups = [_]core.api.Group{ .app, .protocol, .path, .host, .country };
+    const group = groups[m.facet - 1];
+    const source_group: core.api.Group = if (group == .path) .app else group;
+
+    var list: std.ArrayList(md3.MenuItem) = .empty;
+    var values: std.ArrayList([]const u8) = .empty;
+    var selected: usize = std.math.maxInt(usize);
+    for (m.data.choices) |row| {
+        if (row.group != source_group) continue;
+        const label = if (group == .app) ui.name(row.name) else row.name;
+        if (ui.eql(m.filter.value.slice(), row.name)) selected = list.items.len;
+        list.append(ui.arena(), .{ .label = label }) catch return;
+        values.append(ui.arena(), row.name) catch return;
+    }
+
+    const x: f32 = if (w < 860) 0 else w - 532;
+    const y: f32 = if (w < 860) 52 else 0;
+    const cfg: ui.controls.Dropdown = .{ .placeholder = "Choose a filter" };
+    if (ui.select(@src(), list.items, &selected, cfg, at(x, y, 196, 48))) {
+        m.filter = .{ .group = group, .value = .init(values.items[selected]) };
+        m.timeline = .{};
+        m.changed = true;
+    }
+}
+
+fn monitorToolbar(m: *Model, w: f32) void {
     if (ui.pillTabs(@src(), &tabs, &m.view, false, at(0, 0, 312, 48))) {
         m.timeline = .{};
         m.changed = true;
     }
+
     var window = m.window;
-    if (ui.choose(@src(), &Model.windows, &window, at(w - 156, 0, 156, 48).override(.{ .tag = "period" }))) {
+    const period_rect = at(w - 156, 0, 156, 48).override(.{ .tag = "period" });
+    if (ui.choose(@src(), &Model.windows, &window, period_rect)) {
         if (window == 9) {
             m.open(.custom, "");
             const now = m.status().tick.time;
@@ -129,47 +230,39 @@ fn monitor(m: *Model, w: f32, h: f32) void {
             m.changed = true;
         }
     }
-    if (m.view == 0) {
-        if (ui.choose(@src(), &.{ "All traffic", "Apps", "Traffic type", "Paths", "Hosts", "Countries" }, &m.facet, at(w - 324, 0, 156, 48))) {
-            m.filter = .{};
-            m.timeline = .{};
+
+    if (m.view == 0) monitorFacetPicker(m, w);
+    if (m.view == 1 and w > 760) {
+        if (ui.segment(@src(), &.{ "Both", "External", "Local" }, &m.scope, at(w - 420, 0, 252, 48))) {
             m.changed = true;
         }
-        if (m.facet > 0) {
-            const groups = [_]core.api.Group{ .app, .protocol, .path, .host, .country };
-            const group = groups[m.facet - 1];
-            var list: std.ArrayList(md3.MenuItem) = .empty;
-            var values: std.ArrayList([]const u8) = .empty;
-            var selected: usize = std.math.maxInt(usize);
-            for (m.data.choices) |row| {
-                if (row.group != (if (group == .path) core.api.Group.app else group)) continue;
-                const label = if (group == .app) ui.name(row.name) else row.name;
-                if (ui.eql(m.filter.value.slice(), row.name)) selected = list.items.len;
-                list.append(ui.arena(), .{ .label = label }) catch return;
-                values.append(ui.arena(), row.name) catch return;
-            }
-            const choose: ui.controls.Dropdown = .{ .placeholder = "Choose a filter" };
-            const x: f32 = if (w < 860) 0 else w - 532;
-            const y: f32 = if (w < 860) 52 else 0;
-            if (ui.select(@src(), list.items, &selected, choose, at(x, y, 196, 48))) {
-                m.filter = .{ .group = group, .value = .init(values.items[selected]) };
-                m.timeline = .{};
-                m.changed = true;
-            }
-        }
     }
-    if (m.view == 1 and w > 760) {
-        if (ui.segment(@src(), &.{ "Both", "External", "Local" }, &m.scope, at(w - 420, 0, 252, 48))) m.changed = true;
-    }
+}
+
+fn monitor(m: *Model, w: f32, h: f32) void {
+    const c = ui.colors();
+    monitorToolbar(m, w);
+
     const margin: f32 = if (m.view == 0 and m.facet > 0 and w < 860) 108 else 60;
     const body = dvui.box(@src(), .{}, at(0, margin, w, h - margin).override(.{ .id_extra = m.view }));
     defer body.deinit();
+
     if (m.data.response.status == null) {
-        const label = if (m.data.problem) |reason| ui.fmt("Cannot reach {s} · {s}", .{ m.active_host.slice(), reason }) else "Connecting to Weir";
+        const label = if (m.data.problem) |reason|
+            ui.fmt("Cannot reach {s} · {s}", .{ m.active_host.slice(), reason })
+        else
+            "Connecting to Weir";
         design.label(ui.rect(0, h / 3, w, 52), .headline_small, label, c.on_surface, true);
-        design.label(ui.rect(0, h / 3 + 52, w, 34), .body_large, "Check the service or choose a saved server above.", c.on_surface_variant, true);
+        design.label(
+            ui.rect(0, h / 3 + 52, w, 34),
+            .body_large,
+            "Check the service or choose a saved server above.",
+            c.on_surface_variant,
+            true,
+        );
         return;
     }
+
     switch (@as(Model.View, @fromBackingInt(m.view))) {
         .graph => graph.draw(m, w, h - margin),
         .usage => @import("usage.zig").draw(m, w, h - margin),
@@ -177,47 +270,70 @@ fn monitor(m: *Model, w: f32, h: f32) void {
     }
 }
 
-pub fn draw(m: *Model, frame: Frame) md3.TitleBar.Result {
+fn applyTheme(m: *Model) void {
     const prefs = m.preferences;
-    if (m.applied == null or !std.meta.eql(m.applied.?, prefs)) {
-        const levels = [_]md3.DynamicScheme.Level{ .standard, .medium, .high };
-        md3.setTheme(.fromSeed(prefs.seed, prefs.dark, levels[prefs.contrast]));
-        m.applied = prefs;
-    }
-    const c = ui.colors();
-    const size = dvui.windowRect();
-    design.fill(dvui.windowRectScale(), 0, ui.color(c.surface));
-    const result = title(m, frame);
-    const expanded = prefs.drawer and size.w >= 1120;
-    const rail_width: f32 = if (expanded) 200 else 88;
-    const top: f32 = 74;
-    const nav = at(0, top, rail_width, 360);
+    if (m.applied != null and std.meta.eql(m.applied.?, prefs)) return;
+
+    const levels = [_]md3.DynamicScheme.Level{ .standard, .medium, .high };
+    md3.setTheme(.fromSeed(prefs.seed, prefs.dark, levels[prefs.contrast]));
+    m.applied = prefs;
+}
+
+fn drawNavigation(m: *Model, expanded: bool, rail_width: f32) void {
+    const nav = at(0, 74, rail_width, 360);
     const changed = if (expanded)
         md3.navigationDrawer(@src(), &pages, &m.page, .{}, nav)
     else
         md3.navigationRail(@src(), &pages, &m.page, .{}, nav);
+
     if (changed) {
         m.changed = true;
         m.search = @splat(0);
         m.context_rect = null;
     }
+
     const unread = m.status().tick.unread;
     if (unread > 0) {
         const label = if (unread > 99) "99+" else ui.fmt("{d}", .{unread});
-        md3.badge(@src(), label, at(if (expanded) 142 else 46, if (expanded) 274 else 276, 28, 16));
+        const badge_x: f32 = if (expanded) 142 else 46;
+        const badge_y: f32 = if (expanded) 274 else 276;
+        md3.badge(@src(), label, at(badge_x, badge_y, 28, 16));
     }
+}
+
+pub fn draw(m: *Model, frame: Frame) md3.TitleBar.Result {
+    const prefs = m.preferences;
+    applyTheme(m);
+
+    const c = ui.colors();
+    const size = dvui.windowRect();
+    design.fill(dvui.windowRectScale(), 0, ui.color(c.surface));
+
+    const result = title(m, frame);
+    const expanded = prefs.drawer and size.w >= 1120;
+    const rail_width: f32 = if (expanded) 200 else 88;
+    drawNavigation(m, expanded, rail_width);
+
     const width = size.w - rail_width - 16;
     const height = size.h - 76;
     const opts = at(rail_width, 60, width, height).override(.{ .id_extra = m.page });
     {
-        const panel = md3.surface(@src(), .{ .radius = md3.shape.extra_large, .fill = c.surface_container_low }, opts);
+        const panel = md3.surface(@src(), .{
+            .radius = md3.shape.extra_large,
+            .fill = c.surface_container_low,
+        }, opts);
         defer panel.deinit();
+
         const w = width - 48;
         const h = height - 42;
         const inner = dvui.box(@src(), .{}, at(24, 18, w, h));
         defer inner.deinit();
+
         const current: Model.Page = @fromBackingInt(m.page);
-        const page = if (m.data.response.status == null and current != .settings) Model.Page.monitor else current;
+        const page = if (m.data.response.status == null and current != .settings)
+            Model.Page.monitor
+        else
+            current;
         switch (page) {
             .protect => @import("protect.zig").draw(m, w, h),
             .limits => @import("limits.zig").draw(m, w, h),
@@ -226,11 +342,13 @@ pub fn draw(m: *Model, frame: Frame) md3.TitleBar.Result {
             else => monitor(m, w, h),
         }
     }
+
     @import("dialogs.zig").draw(m);
     if (m.notice.slice().len > 0) {
         const snack = at(size.w / 2 - 208, size.h - 88, 416, 54).override(.{ .id_extra = m.notice_id });
         if (md3.snackbar(@src(), m.notice.slice(), .{ .close = true }, snack) != .none) m.notice = .{};
     }
+
     if (!std.meta.eql(m.preferences, prefs)) dvui.refresh(null, @src(), null);
     return result;
 }

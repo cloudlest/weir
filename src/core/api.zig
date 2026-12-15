@@ -2,6 +2,7 @@ const std = @import("std");
 const policy = @import("policy.zig");
 const tracking = @import("tracking.zig");
 const telemetry = @import("telemetry.zig");
+
 const mem = std.mem;
 
 pub const version = 1;
@@ -29,14 +30,17 @@ pub const Frame = struct {
         if (!mem.eql(u8, bytes[0..4], "WEIR")) return error.BadMagic;
         if (mem.readInt(u16, bytes[4..6], .big) != version) return error.IncompatibleVersion;
         if (bytes[7] != 0) return error.UnknownFlags;
+
         const kind = std.enums.fromInt(@FieldType(Frame, "kind"), bytes[6]) orelse return error.InvalidKind;
         const max: u32 = switch (kind) {
             .auth => 512,
             .request => request_max,
             .response, .event => response_max,
         };
+
         const length = mem.readInt(u32, bytes[12..16], .big);
         if (length == 0 or length > max) return error.BadLength;
+
         return .{ .kind = kind, .id = mem.readInt(u32, bytes[8..12], .big), .length = length };
     }
 };
@@ -129,13 +133,25 @@ pub const Settings = struct {
 
     pub fn validate(self: Settings) !void {
         const rule = self.sensitivity;
-        if (!std.math.isFinite(rule.factor) or rule.factor < 1.1 or rule.factor > 1000) return error.InvalidSensitivity;
+        if (!std.math.isFinite(rule.factor) or rule.factor < 1.1 or rule.factor > 1000) {
+            return error.InvalidSensitivity;
+        }
         if (rule.duration == 0 or rule.duration > 3600 or rule.warmup == 0) return error.InvalidDuration;
-        if (self.retention_days == 0 or self.retention_days > 3650 or self.blocked_hosts.len > 8192) return error.InvalidSetting;
-        if (self.anomaly_seconds == 0 or self.anomaly_seconds > 86400 or try policy.rate(self.anomaly_mbps) == 0) return error.InvalidDuration;
+
+        if (self.retention_days == 0 or self.retention_days > 3650 or self.blocked_hosts.len > 8192) {
+            return error.InvalidSetting;
+        }
+        if (self.anomaly_seconds == 0 or self.anomaly_seconds > 86400 or try policy.rate(self.anomaly_mbps) == 0) {
+            return error.InvalidDuration;
+        }
+
         if (self.extra_management.len > 14 or self.watched_ports.len > 128) return error.TooManyPorts;
-        for (self.extra_management) |port| if (port == 0) return error.InvalidPort;
-        for (self.watched_ports) |port| if (port == 0) return error.InvalidPort;
+        for (self.extra_management) |port| {
+            if (port == 0) return error.InvalidPort;
+        }
+        for (self.watched_ports) |port| {
+            if (port == 0) return error.InvalidPort;
+        }
         if (mem.findScalar(u8, self.blocked_hosts, 0) != null) return error.InvalidText;
     }
 };
@@ -189,17 +205,21 @@ pub const Change = union(enum) {
 
 pub fn validName(name: []const u8, maximum: usize) !void {
     if (name.len == 0 or name.len > maximum or !std.unicode.utf8ValidateSlice(name)) return error.InvalidName;
-    for (name) |char| if (std.ascii.isControl(char)) return error.InvalidName;
+    for (name) |char| {
+        if (std.ascii.isControl(char)) return error.InvalidName;
+    }
 }
 
 pub fn validApp(name: []const u8, wildcard: bool) !void {
     try validName(name, 1023);
     if (wildcard and mem.eql(u8, name, "*")) return;
+
     if (mem.startsWith(u8, name, "cgroup:")) {
         const id = std.fmt.parseInt(u64, name[7..], 10) catch return error.InvalidCgroup;
         if (id == 0) return error.InvalidCgroup;
         return;
     }
+
     const windows = name.len > 3 and std.ascii.isAlphabetic(name[0]) and name[1] == ':' and name[2] == '\\';
     if (!(name[0] == '/' or windows)) return error.AbsolutePathRequired;
 }
@@ -243,13 +263,16 @@ pub const Request = struct {
         if (q.max == 0 or q.max > 2000 or q.after < 0) return error.InvalidPage;
         if (q.to > 253402300799 or q.from > 253402300799 or (q.to > 0 and q.to < q.from)) return error.InvalidRange;
         if (q.from > 0 and q.window > 0) return error.AmbiguousRange;
+
         for ([_][]const u8{ q.app, q.host, q.protocol, q.country }) |value| {
             if (value.len != 0) try validName(value, 1023);
         }
+
         if (q.events_only and self.op != .watch) return error.InvalidOperation;
         if (self.op == .hash) try validApp(q.app, false);
         if ((self.op == .apply) != (self.changes.len != 0)) return error.InvalidOperation;
         if (self.changes.len > 256) return error.BatchTooLarge;
+
         for (self.changes) |change| try change.validate();
     }
 };
@@ -328,10 +351,13 @@ test "framing rejects reserved flags, unsupported versions and unbounded allocat
     const frame: Frame = .{ .kind = .request, .id = 1234, .length = request_max };
     var header = frame.encode();
     try std.testing.expectEqualDeep(frame, try Frame.decode(&header));
+
     header[15] = 1;
     try std.testing.expectError(error.BadLength, Frame.decode(&header));
+
     header[7] = 2;
     try std.testing.expectError(error.UnknownFlags, Frame.decode(&header));
+
     header[5] += 1;
     try std.testing.expectError(error.IncompatibleVersion, Frame.decode(&header));
 }
@@ -340,6 +366,7 @@ test "wire format keeps authorization independent of the client and preserves di
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
+
     const input: Request = .{ .op = .apply, .changes = &.{
         .{ .rule = .{ .app = "/bin/browser", .outbound = false } },
         .{ .mode = .ask },
@@ -348,6 +375,7 @@ test "wire format keeps authorization independent of the client and preserves di
     const parsed = try parse(Request, a, try encode(a, input));
     try parsed.validate();
     try std.testing.expectEqualDeep(input, parsed);
+
     try std.testing.expectError(error.UnknownField, parse(Request, a, "{\"op\":\"status\",\"admin\":true}"));
     const invalid: Request = .{ .op = .status, .changes = input.changes };
     try std.testing.expectError(error.InvalidOperation, invalid.validate());

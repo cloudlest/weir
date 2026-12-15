@@ -1,5 +1,6 @@
 const std = @import("std");
 const core = @import("core");
+
 const Allocator = std.mem.Allocator;
 const Handle = opaque {};
 const Statement = opaque {};
@@ -33,11 +34,16 @@ pub const Database = struct {
         var handle: ?*Handle = null;
         const flags = 0x2 | 0x4 | 0x01000000;
         const rc = sqlite3_open_v2(path.ptr, &handle, flags, null);
+
         const db: Database = .{ .handle = handle orelse return error.OpenDatabase };
         errdefer db.close();
+
         if (rc != 0) return error.OpenDatabase;
         if (sqlite3_busy_timeout(db.handle, 2000) != 0) return error.DatabaseBusy;
-        try db.exec("PRAGMA foreign_keys=ON; PRAGMA trusted_schema=OFF; PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;");
+
+        try db.exec(
+            "PRAGMA foreign_keys=ON; PRAGMA trusted_schema=OFF; PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;",
+        );
         return db;
     }
 
@@ -105,6 +111,7 @@ pub const Database = struct {
     pub fn rows(self: Database, comptime T: type, a: Allocator, sql: []const u8, args: anytype) ![]T {
         const stmt = try self.query(sql, args);
         defer stmt.deinit();
+
         var results: std.ArrayList(T) = .empty;
         while (try stmt.step()) try results.append(a, try stmt.row(T, a));
         return results.toOwnedSlice(a);
@@ -126,7 +133,10 @@ pub const Query = struct {
 
     fn param(self: Query, index: c_int, value: anytype) !void {
         const rc = switch (@typeInfo(@TypeOf(value))) {
-            .int, .comptime_int => sqlite3_bind_int64(self.stmt, index, std.math.cast(i64, value) orelse return error.IntegerOutOfRange),
+            .int, .comptime_int => blk: {
+                const n = std.math.cast(i64, value) orelse return error.IntegerOutOfRange;
+                break :blk sqlite3_bind_int64(self.stmt, index, n);
+            },
             .float, .comptime_float => sqlite3_bind_double(self.stmt, index, value),
             .optional => if (value) |v| return self.param(index, v) else sqlite3_bind_null(self.stmt, index),
             .bool => sqlite3_bind_int64(self.stmt, index, @intFromBool(value)),
@@ -176,7 +186,10 @@ pub const Query = struct {
             .float => @floatCast(sqlite3_column_double(self.stmt, index)),
             .@"enum" => std.meta.stringToEnum(T, self.text(index)) orelse return error.InvalidEnum,
             .pointer => try a.dupe(u8, self.text(index)),
-            .optional => |opt| if (sqlite3_column_type(self.stmt, index) == 5) null else try self.read(opt.child, a, index),
+            .optional => |opt| if (sqlite3_column_type(self.stmt, index) == 5)
+                null
+            else
+                try self.read(opt.child, a, index),
             else => @compileError("Unsupported column type " ++ @typeName(T)),
         };
     }
@@ -193,13 +206,19 @@ pub const Query = struct {
 test "SQLite binds user input as data and preserves nullable decisions" {
     const db = try Database.open(":memory:");
     defer db.close();
+
     try db.exec("CREATE TABLE a(name TEXT,permit INTEGER,weight REAL,mode TEXT)");
     const path = "'); DROP TABLE a; --";
     try db.run("INSERT INTO a VALUES (?,?,?,?)", .{ path, @as(?bool, null), 2.5, core.policy.Mode.ask });
+
     const Result = struct { name: []const u8, permit: ?bool, weight: f64, mode: core.policy.Mode };
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
+
     const records = try db.rows(Result, arena.allocator(), "SELECT * FROM a WHERE name=?", .{path});
     try std.testing.expectEqual(1, records.len);
-    try std.testing.expectEqualDeep(Result{ .name = path, .permit = null, .weight = 2.5, .mode = .ask }, records[0]);
+    try std.testing.expectEqualDeep(
+        Result{ .name = path, .permit = null, .weight = 2.5, .mode = .ask },
+        records[0],
+    );
 }
