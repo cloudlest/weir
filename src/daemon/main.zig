@@ -214,7 +214,7 @@ const Server = struct {
         defer arena.deinit();
         const a = arena.allocator();
         while (true) {
-            _ = arena.reset(.retain_capacity);
+            _ = arena.reset(.{ .retain_with_limit = 256 * 1024 });
             const msg = try c.receive(a, true);
             const request = api.parse(api.Request, a, msg.payload) catch {
                 try c.send(.response, msg.header.id, try api.encode(a, api.Response.failed(.status, error.InvalidRequest)));
@@ -293,7 +293,7 @@ const Server = struct {
         filter.query.window = 0;
         var last: ?u64 = null;
         while (true) {
-            _ = arena.reset(.retain_capacity);
+            _ = arena.reset(.{ .retain_with_limit = 256 * 1024 });
             const payload = blk: {
                 self.lock.lockUncancelable(self.io);
                 defer self.lock.unlock(self.io);
@@ -317,7 +317,7 @@ const Server = struct {
         var arena = std.heap.ArenaAllocator.init(self.gpa);
         defer arena.deinit();
         for (p.prompts.items) |flow| {
-            _ = arena.reset(.retain_capacity);
+            _ = arena.reset(.{ .retain_with_limit = 256 * 1024 });
             if (try self.engine.approval(arena.allocator(), now, flow)) |event| {
                 self.log(event);
                 self.notify();

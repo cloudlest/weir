@@ -22,8 +22,12 @@ const Job = struct {
     digest: ?[]const u8 = null,
     applied: bool = false,
 
-    fn create(gpa: Allocator, m: *const Model, generation: u64, action: ?Model.Action) !*Job {
-        var arena = Arena.init(gpa);
+    fn create(gpa: Allocator, spare: ?*Job, m: *const Model, generation: u64, action: ?Model.Action) !*Job {
+        var arena = if (spare) |old| blk: {
+            var recycled = old.arena;
+            _ = recycled.reset(.{ .retain_with_limit = 256 * 1024 });
+            break :blk recycled;
+        } else Arena.init(gpa);
         errdefer arena.deinit();
         const a = arena.allocator();
         const slot = try a.create(Job);
@@ -176,6 +180,7 @@ queue: ?*Job = null,
 ready: ?*Job = null,
 current: ?*Job = null,
 pending: ?*Job = null,
+spare: ?*Job = null,
 working: bool = false,
 generation: u64 = 0,
 
@@ -194,6 +199,7 @@ pub fn stop(self: *Worker) void {
     if (self.current) |job| job.destroy();
     if (self.pending) |job| job.destroy();
     if (self.queue) |job| job.destroy();
+    if (self.spare) |job| job.destroy();
 }
 
 fn serve(self: *Worker) void {
@@ -221,6 +227,12 @@ fn serve(self: *Worker) void {
     }
 }
 
+fn recycle(self: *Worker, job: *Job) void {
+    if (self.spare == null) {
+        self.spare = job;
+    } else job.destroy();
+}
+
 pub fn collect(self: *Worker, m: *Model) void {
     if (!self.working) return;
     const io = self.client.io;
@@ -231,17 +243,17 @@ pub fn collect(self: *Worker, m: *Model) void {
     const job = result orelse return;
     self.working = false;
     if (job.action != null) m.busy = false;
-    if (!mem.eql(u8, job.host.slice(), m.active_host.slice())) return job.destroy();
+    if (!mem.eql(u8, job.host.slice(), m.active_host.slice())) return self.recycle(job);
     if (job.applied and m.bulk_apply) m.draft = .{};
     if (job.action != null) m.bulk_apply = false;
     if (job.note.slice().len != 0) m.note(job.note.slice());
     if (job.digest) |digest| m.open(.hash, digest);
     if (job.generation != self.generation) {
-        job.destroy();
+        self.recycle(job);
         m.changed = true;
         return;
     }
-    if (self.current) |old| old.destroy();
+    if (self.current) |old| self.recycle(old);
     self.current = job;
     m.data = job.output;
 }
@@ -254,9 +266,11 @@ pub fn submit(self: *Worker, m: *Model, refresh: bool, action: ?Model.Action) !v
     } else if (!refresh and action == null and self.pending == null) return;
     if (action != null and m.busy) return error.ChangePending;
     if (self.pending == null or (self.pending.?.action == null and (changed or action != null))) {
-        const next = try Job.create(self.gpa, m, self.generation, action);
+        const spare = self.spare;
+        self.spare = null;
+        const next = try Job.create(self.gpa, spare, m, self.generation, action);
         if (action != null) m.busy = true;
-        if (self.pending) |old| old.destroy();
+        if (self.pending) |old| self.recycle(old);
         self.pending = next;
     }
     if (self.working) return;
@@ -274,7 +288,7 @@ test "dashboard jobs own filter strings, actions and paths independent of render
     model.filter.value = .init("/bin/app");
     var changes = [_]api.Change{.{ .remove_rule = model.filter.value.slice() }};
     const request = api.Request{ .op = .apply, .changes = &changes };
-    const job = try Job.create(std.testing.allocator, &model, 1, .{ .request = request });
+    const job = try Job.create(std.testing.allocator, null, &model, 1, .{ .request = request });
     defer job.destroy();
     model.filter.value = .{};
     changes[0] = .{ .snooze = false };

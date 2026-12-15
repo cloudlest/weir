@@ -85,8 +85,8 @@ pub const SocketKey = struct {
 };
 
 pub const Names = struct {
-    dns: Cache(Address, Text(253), 4096) = .{},
-    tls: Cache(SocketKey, Text(253), 2048) = .{},
+    dns: Cache(Address, Text(253), 1024) = .{},
+    tls: Cache(SocketKey, Text(253), 1024) = .{},
 
     pub fn learn(self: *Names, key: SocketKey, data: []const u8, now: u64) void {
         if (key.port == 53) {
@@ -168,8 +168,8 @@ pub const Stream = struct {
 };
 
 pub const Tracker = struct {
-    identities: Cache(u32, Identity, 4096) = .{},
-    sockets: Cache(SocketKey, Stream, 16384) = .{},
+    identities: Cache(u32, Identity, 1024) = .{},
+    sockets: Cache(SocketKey, Stream, 4096) = .{},
     names: Names = .{},
 
     pub fn resolve(self: *Tracker, pid: u32, start: u64, now: u64) ?*Identity {

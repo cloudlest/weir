@@ -15,7 +15,7 @@ pub const Location = struct {
 pub const Resolver = struct {
     city: ?Database = null,
     asn: ?Database = null,
-    cache: tracking.Cache(Address, Location, 8192) = .{},
+    cache: tracking.Cache(Address, Location, 2048) = .{},
 
     pub fn lookup(self: *Resolver, address: Address) Location {
         if (address.local()) return .{};
