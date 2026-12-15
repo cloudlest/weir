@@ -57,6 +57,15 @@ test "desktop themes" {
         try dvui.testing.settle(frame);
         try t.snapshot(@src(), frame, .{ .path = theme ++ "-limit" });
         model.dialog = .none;
+        model.page = 3;
+        try dvui.testing.settle(frame);
+        try t.snapshot(@src(), frame, .{ .path = theme ++ "-alerts" });
+        model.page = 4;
+        inline for (.{ "settings", "security", "servers", "subscriptions" }, 0..) |tab, n| {
+            model.settings_tab = n;
+            try dvui.testing.settle(frame);
+            try t.snapshot(@src(), frame, .{ .path = theme ++ "-" ++ tab });
+        }
     }
 }
 
@@ -80,7 +89,7 @@ test "compact desktop" {
     try dvui.testing.settle(frame);
     try t.snapshot(@src(), frame, .{ .path = "compact-inspect" });
     model.timeline = .{};
-    inline for (.{ "protect", "limits" }, 1..) |page, i| {
+    inline for (.{ "protect", "limits", "alerts", "settings" }, 1..) |page, i| {
         model.page = i;
         try dvui.testing.settle(frame);
         try t.snapshot(@src(), frame, .{ .path = "compact-" ++ page });

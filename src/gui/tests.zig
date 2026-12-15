@@ -118,3 +118,51 @@ test "approval for an outbound attempt only changes the matching direction" {
     try std.testing.expect(req.changes[0].rule.outbound.?);
     try std.testing.expectEqual(fixture.prompt.id, req.changes[1].mark.id);
 }
+
+test "saved servers remain available when no local daemon responds" {
+    var t = try dvui.testing.init(.{ .window_size = .{ .w = 1280, .h = 820 } });
+    defer t.deinit();
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const previous = dvui.reduce_motion;
+    defer dvui.reduce_motion = previous;
+    dvui.reduce_motion = true;
+    const data = try fixture.data(arena.allocator());
+    model = .{ .data = .{ .hosts = data.hosts, .problem = "DaemonUnavailable" } };
+    try dvui.testing.settle(frame);
+    try click("Settings");
+    try click("Servers");
+    try click("add-server");
+    try std.testing.expectEqual(Model.Dialog.server, model.dialog);
+    try dvui.testing.pressKey(.escape, .none);
+    try dvui.testing.settle(frame);
+    try std.testing.expectEqual(Model.Dialog.none, model.dialog);
+    try click("connect-Studio");
+    try std.testing.expectEqualStrings("Studio", model.active_host.slice());
+    try std.testing.expectEqual(0, model.page);
+    try std.testing.expectEqual(null, model.data.response.status);
+    try std.testing.expectEqual(2, model.data.hosts.len);
+}
+
+test "alerts filter separately from usage and read-only viewers cannot write" {
+    var t = try dvui.testing.init(.{ .window_size = .{ .w = 1280, .h = 820 } });
+    defer t.deinit();
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const previous = dvui.reduce_motion;
+    defer dvui.reduce_motion = previous;
+    dvui.reduce_motion = true;
+    model = .{ .data = try fixture.data(arena.allocator()) };
+    model.data.response.status.?.can_edit = false;
+    try dvui.testing.settle(frame);
+    try click("Alerts");
+    try click("only-unread");
+    try std.testing.expect(model.query(100).unread);
+    try click("mark-5");
+    try std.testing.expect(model.action == null);
+    try click("Settings");
+    try click("Security");
+    try std.testing.expectEqual(1, model.settings_tab);
+    try click("Monitor");
+    try std.testing.expect(!model.query(100).unread);
+}

@@ -214,10 +214,12 @@ pub fn draw(m: *Model, frame: Frame) md3.TitleBar.Result {
         const inner = dvui.box(@src(), .{}, at(24, 18, w, h));
         defer inner.deinit();
         const current: Model.Page = @fromBackingInt(m.page);
-        const page = if (m.data.response.status == null) Model.Page.monitor else current;
+        const page = if (m.data.response.status == null and current != .settings) Model.Page.monitor else current;
         switch (page) {
             .protect => @import("protect.zig").draw(m, w, h),
             .limits => @import("limits.zig").draw(m, w, h),
+            .alerts => @import("alerts.zig").draw(m, w, h),
+            .settings => @import("settings.zig").draw(m, w, h),
             else => monitor(m, w, h),
         }
     }

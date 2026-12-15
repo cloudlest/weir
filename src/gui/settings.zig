@@ -1,0 +1,349 @@
+const std = @import("std");
+const core = @import("core");
+const md3 = @import("md3");
+const dvui = @import("dvui");
+const Model = @import("model.zig");
+const ui = @import("ui.zig");
+const api = core.api;
+const at = ui.at;
+const tagged = ui.tagged;
+const fmt = ui.fmt;
+const f = ui.f;
+const field = @import("dialogs.zig").field;
+
+const destinations = [_]md3.Destination{
+    .{ .label = "General", .tag = "General" },
+    .{ .label = "Security", .tag = "Security" },
+    .{ .label = "Servers", .tag = "Servers" },
+    .{ .label = "Alert types", .tag = "Alert types" },
+};
+
+fn block(x: f32, y: f32, w: f32, height: f32, title: []const u8) void {
+    const c = ui.colors();
+    ui.fill(x, y, w, height, 16, c.surface_container_lowest);
+    ui.text(x + 22, y + 12, w - 44, 36, .title_large, title, c.on_surface);
+}
+
+fn switchRow(src: std.builtin.SourceLocation, x: f32, y: f32, w: f32, label: []const u8, value: *bool, locked: bool) bool {
+    ui.text(x + 22, y, w - 112, 48, .body_large, label, ui.colors().on_surface);
+    const opts = tagged(x + w - 76, y, 52, 48, label).override(.{ .label = .{ .text = label }, .id_extra = ui.pathId(label) });
+    return md3.switchButton(src, value, .{ .disabled = locked }, opts);
+}
+
+fn setting(m: *Model, x: f32, y: f32, w: f32, label: []const u8, comptime key: []const u8) void {
+    var config = m.data.response.settings orelse return;
+    if (switchRow(@src(), x, y, w, label, &@field(config, key), m.busy or !m.status().can_edit)) {
+        m.edit(.{ .settings = config });
+    }
+}
+
+fn appearance(m: *Model, w: f32) void {
+    const c = ui.colors();
+    const p = &m.preferences;
+    block(0, 0, w, 507, "Desktop");
+    _ = switchRow(@src(), 0, 55, w, "Dark theme", &p.dark, false);
+    _ = switchRow(@src(), 0, 107, w, "Expanded navigation", &p.drawer, false);
+    _ = switchRow(@src(), 0, 159, w, "Minimize to tray", &p.tray, false);
+    ui.stroke(22, 217, w - 44);
+    ui.text(22, 234, w - 240, 48, .body_large, "Speed units", c.on_surface);
+    var units: usize = @intFromBool(!p.bits);
+    if (ui.segment(@src(), &.{ "Bits/s", "Bytes/s" }, &units, tagged(w - 218, 234, 196, 48, "units"))) p.bits = units == 0;
+    ui.text(22, 297, w - 242, 56, .body_large, "Contrast", c.on_surface);
+    _ = ui.choose(@src(), &.{ "Standard", "Medium", "High" }, &p.contrast, tagged(w - 218, 297, 196, 56, "contrast"));
+    ui.text(22, 367, w - 242, 56, .body_large, "Graph colors", c.on_surface);
+    _ = ui.choose(@src(), &.{ "Use theme", "Blue / amber", "Mint / rose" }, &p.palette, tagged(w - 218, 367, 196, 56, "palette"));
+    ui.text(22, 440, w - 226, 48, .body_large, "Theme seed", c.on_surface);
+    ui.fill(w - 203, 453, 22, 22, 11, p.seed);
+    const seed = fmt("#{X:0>6}", .{p.seed});
+    if (ui.action(@src(), seed, .tonal, false, tagged(w - 163, 440, 141, 48, "edit-color"))) m.open(.palette, seed);
+}
+
+fn general(m: *Model, w: f32) void {
+    const split = w > 958;
+    const size = if (split) (w - 16) / 2 else w;
+    const x = if (split) size + 16 else 0;
+    const y: f32 = if (split) 0 else 524;
+    const c = ui.colors();
+    appearance(m, size);
+    block(x, y, size, 507, "Privacy and history");
+    const settings = m.data.response.settings orelse {
+        ui.text(x + 22, y + 62, size - 44, 42, .body_large, "Connect to a host to edit history settings.", c.on_surface_variant);
+        return;
+    };
+    const locked = m.busy or !m.status().can_edit;
+    setting(m, x, y + 55, size, "Incognito history", "incognito");
+    setting(m, x, y + 107, size, "Desktop notifications", "notifications");
+    setting(m, x, y + 159, size, "Passively resolve DNS", "dns");
+    setting(m, x, y + 211, size, "Read TLS server names", "sni");
+    setting(m, x, y + 263, size, "Reverse DNS lookups", "reverse_dns");
+    ui.stroke(x + 22, y + 324, size - 44);
+    ui.text(x + 22, y + 343, size - 180, 28, .title_medium, fmt("{d} days of history", .{settings.retention_days}), c.on_surface);
+    ui.text(x + 22, y + 376, size - 201, 26, .body_medium, fmt("Idle after {d} seconds", .{settings.idle_seconds}), c.on_surface_variant);
+    if (ui.action(@src(), "Edit", .tonal, locked, tagged(x + size - 132, y + 347, 110, 48, "retention"))) {
+        m.open(.settings, "history");
+        m.setInput(0, fmt("{d}", .{settings.retention_days}));
+        m.setInput(1, fmt("{d}", .{settings.idle_seconds}));
+        m.setInput(2, fmt("{d}", .{settings.cleanup_days}));
+    }
+    if (ui.action(@src(), "Clear history", .outlined, locked, tagged(x + 22, y + 435, 164, 48, "clear-history"))) m.open(.clear, "");
+    const info = if (settings.incognito) "Logging paused" else "Stored locally";
+    ui.text(x + 207, y + 435, size - 216, 48, .body_medium, info, c.on_surface_variant);
+    const foot = y + 525;
+    const status = m.status();
+    const info_text = fmt("{s}   ·   {s}   ·   {d} lost events   ·   City database {s}   ·   ASN database {s}", .{
+        m.active_host.slice(), @tagName(status.backend), status.dropped_events, if (status.geo_loaded) "loaded" else "off", if (status.asn_loaded) "loaded" else "off",
+    });
+    ui.text(6, foot, w - 12, 38, .body_medium, info_text, c.on_surface_variant);
+}
+
+fn ports(values: []const u16) []const u8 {
+    var writer = std.Io.Writer.Allocating.init(ui.arena());
+    for (values, 0..) |port, i| writer.writer.print("{s}{d}", .{ if (i == 0) "" else ", ", port }) catch return "";
+    return writer.written();
+}
+
+fn security(m: *Model, w: f32) void {
+    const config = m.data.response.settings orelse return;
+    const c = ui.colors();
+    const disabled = !m.status().can_edit or m.busy;
+    const split = w > 958;
+    const size = if (split) (w - 16) / 2 else w;
+    const x = if (split) size + 16 else 0;
+    const y: f32 = if (split) 0 else 527;
+    const sensitivity = config.sensitivity;
+    block(0, 0, size, 510, "Expected traffic");
+    ui.text(22, 58, size - 44, 30, .body_medium, "Sustained upload threshold", c.on_surface_variant);
+    ui.mono(22, 96, size - 44, 48, 23, fmt("{d}x baseline · {d} s", .{ sensitivity.factor, sensitivity.duration }), c.primary, false);
+    ui.text(22, 153, size - 44, 28, .body_medium, fmt("Absolute threshold   {s}", .{ui.speed(sensitivity.absolute, m.preferences.bits)}), c.on_surface_variant);
+    const reaction = switch (config.anomaly_action) {
+        .alert => "Alert only",
+        .throttle => fmt("Throttle to {d} Mbps", .{config.anomaly_mbps}),
+        .cutoff => "Suspend WAN access",
+    };
+    ui.text(22, 186, size - 44, 28, .body_medium, fmt("On detection   ·   {s}", .{reaction}), c.on_surface_variant);
+    if (ui.action(@src(), "Edit detection", .tonal, disabled, tagged(22, 230, 164, 48, "detection"))) {
+        m.open(.settings, "detection");
+        m.threshold = @floatCast(@min(25, sensitivity.factor));
+        m.setInput(0, fmt("{d}", .{sensitivity.factor}));
+        m.setInput(1, fmt("{d}", .{sensitivity.duration}));
+        m.setInput(2, fmt("{d}", .{sensitivity.absolute}));
+        m.setInput(3, fmt("{d}", .{sensitivity.minimum}));
+        m.setInput(4, fmt("{d}", .{config.anomaly_mbps}));
+        m.setInput(5, fmt("{d}", .{config.anomaly_seconds}));
+        m.setInput(6, fmt("{d}", .{sensitivity.warmup}));
+        m.setInput(7, fmt("{d}", .{config.geo_minimum}));
+        m.option = @backingInt(config.anomaly_action);
+    }
+    ui.stroke(22, 294, size - 44);
+    ui.text(22, 311, size - 44, 36, .title_medium, "Watched inbound ports", c.on_surface);
+    ui.mono(22, 352, size - 44, 32, 16, ports(config.watched_ports), c.on_surface_variant, false);
+    if (ui.action(@src(), "Ports and blocklist", .outlined, disabled, tagged(22, 419, 202, 48, "watchlist"))) {
+        m.open(.settings, "watchlist");
+        m.setInput(0, ports(config.watched_ports));
+        m.setInput(1, ports(config.extra_management));
+        m.blocked = core.tracking.Text(8192).init(config.blocked_hosts).data;
+    }
+    block(x, y, size, 510, "Policy safeguards");
+    setting(m, x, y + 56, size, "Require administrator access", "locked");
+    setting(m, x, y + 108, size, "Clean up uninstalled applications", "cleanup_missing");
+    const cleanup = if (config.cleanup_days == 0) "Inactive rule cleanup is off" else fmt("Remove after {d} inactive days", .{config.cleanup_days});
+    ui.text(x + 22, y + 165, size - 44, 40, .body_medium, cleanup, c.on_surface_variant);
+    ui.stroke(x + 22, y + 216, size - 44);
+    ui.text(x + 22, y + 232, size - 44, 36, .title_medium, "Protected TCP ports", c.on_surface);
+    ui.mono(x + 22, y + 276, size - 44, 32, 16, ports(m.status().management), c.primary, false);
+    ui.text(x + 22, y + 315, size - 44, 30, .body_medium, "These ports stay open during lockdown and quota cutoffs.", c.on_surface_variant);
+    ui.text(x + 22, y + 373, size - 44, 30, .title_medium, "Firewall profiles", c.on_surface);
+    const profiles = m.data.response.profiles orelse &.{};
+    const choices = ui.arena().alloc(md3.MenuItem, profiles.len) catch return;
+    const active = m.status().profile.name;
+    const displayed = @min(m.profile_choice, profiles.len -| 1);
+    m.profile_choice = displayed;
+    for (profiles, choices) |profile, *item| item.* = .{ .label = profile.name };
+    if (profiles.len == 0) return;
+    _ = md3.dropdown(@src(), choices, &m.profile_choice, .{}, at(x + 22, y + 419, size - 189, 56));
+    const name = profiles[m.profile_choice].name;
+    const protected = disabled or ui.eql(name, "Home") or ui.eql(name, active);
+    if (ui.action(@src(), "Remove", .outlined, protected, tagged(x + size - 147, y + 423, 125, 48, "delete-profile"))) m.open(.remove_profile, name);
+}
+
+fn servers(m: *Model, w: f32) void {
+    const c = ui.colors();
+    const status = m.status();
+    const rows = m.data.hosts;
+    block(0, 0, w, 158, "Remote access");
+    const detail = if (status.backend == .offline) "Disconnected" else if (status.remote_enabled) fmt("TLS enabled · TCP {d}", .{status.control_port}) else "Remote listening disabled";
+    ui.text(22, 54, w - 44, 32, .title_medium, detail, c.primary);
+    ui.text(22, 96, w - 44, 30, .body_medium, "Manage listener credentials and IP restrictions in the daemon configuration.", c.on_surface_variant);
+    ui.text(2, 182, w - 180, 48, .title_large, "Saved servers", c.on_surface);
+    if (ui.action(@src(), "Add server", .filled, m.busy, tagged(w - 158, 182, 158, 48, "add-server"))) {
+        m.open(.server, "");
+        m.setInput(2, "7010");
+    }
+    ui.fill(0, 246, w, f(rows.len + 1) * 84, 16, c.surface_container_lowest);
+    for (0..rows.len + 1) |i| {
+        const local = i == 0;
+        const host = if (local) "localhost" else rows[i - 1].name;
+        const selected = ui.eql(host, m.active_host.slice());
+        const x: f32 = 24;
+        const y = 246 + f(i) * 84;
+        const opts = at(x, y, w - 2 * x, 84).override(.{ .id_extra = ui.pathId(host) });
+        const box = dvui.box(@src(), .{}, opts);
+        defer box.deinit();
+        if (!box.data().visible()) continue;
+        const glyph = if (local) ui.icons.laptop else ui.icons.network;
+        ui.icon(0, 29, 26, glyph, if (selected) c.primary else c.on_surface_variant);
+        ui.text(46, 12, w - 340, 30, .title_medium, if (local) "Localhost" else host, c.on_surface);
+        const label = if (local) "Local control channel" else fmt("{s}   ·   {d}   ·   TLS", .{ rows[i - 1].address, rows[i - 1].port });
+        ui.mono(46, 44, w - 340, 24, 13, label, c.on_surface_variant, false);
+        if (selected) {
+            ui.chipLabel(w - 282, 29, 104, if (status.backend == .offline) "Offline" else "Connected", status.backend != .offline);
+        } else if (ui.action(@src(), "Connect", .tonal, m.busy, tagged(w - 282, 18, 104, 48, fmt("connect-{s}", .{host})))) {
+            m.resetHost(host);
+            m.page = 0;
+            return;
+        }
+        if (!local) {
+            if (ui.iconButton(@src(), w - 150, 20, "Edit server", ui.icons.pencil, fmt("edit-{s}", .{host}), null)) {
+                const saved = rows[i - 1];
+                m.open(.server, host);
+                m.setInput(1, saved.address);
+                m.setInput(2, fmt("{d}", .{saved.port}));
+                m.setInput(3, saved.token_file);
+            }
+            if (ui.iconButton(@src(), w - 94, 20, "Remove server", ui.icons.trash, fmt("remove-{s}", .{host}), null)) m.open(.remove_host, host);
+        }
+        if (i != rows.len) ui.stroke(0, 83, w - 48);
+    }
+}
+
+fn subscriptions(m: *Model, w: f32) void {
+    const config = m.data.response.settings orelse return;
+    const count = std.meta.fieldNames(api.Kind).len;
+    const cols: usize = if (w < 860) 1 else 2;
+    const gap: f32 = 16;
+    const width = (w + gap) / f(cols) - gap;
+    const n = count / cols;
+    for (0..cols) |column| {
+        const x = f(column) * (width + gap);
+        block(x, 0, width, 72 + f(n) * 58, if (column == 0) "Activity and usage" else "Connections and policy");
+        for (0..n) |i| {
+            const kind: api.Kind = @fromBackingInt(@as(u4, @intCast(column * n + i)));
+            const label = @import("alerts.zig").name(kind);
+            const required = kind == .ask or kind == .remote or kind == .probe or kind == .policy;
+            var enabled = config.enabled(kind);
+            const locked = required or m.busy or !m.status().can_edit;
+            if (!switchRow(@src(), x, 58 + f(i) * 58, width, label, &enabled, locked)) continue;
+            var next = config;
+            var disabled: std.ArrayList(api.Kind) = .empty;
+            for (config.disabled_alerts) |previous| {
+                if (previous != kind) disabled.append(ui.arena(), previous) catch return;
+            }
+            if (!enabled) disabled.append(ui.arena(), kind) catch return;
+            next.disabled_alerts = disabled.items;
+            m.edit(.{ .settings = next });
+        }
+    }
+    ui.text(4, 80 + f(n) * 58, w - 8, 38, .body_medium, "Approval, remote access, probe and policy events always stay enabled.", ui.colors().on_surface_variant);
+}
+
+pub fn draw(m: *Model, w: f32, h: f32) void {
+    const c = ui.colors();
+    const wide = w > 820;
+    if (wide) _ = md3.topAppBar(@src(), "Settings", .{}, at(0, 0, w, 64));
+    const x: f32 = if (wide) 192 else 0;
+    const nav = at(x, 8, @min(w - x, 568), 48);
+    _ = md3.tabs(@src(), &destinations, &m.settings_tab, .{}, nav);
+    const offline = m.data.response.status == null;
+    if (offline and (m.settings_tab == 1 or m.settings_tab == 3)) {
+        md3.design.label(ui.rect(0, h / 2 - 24, w, 48), .title_large, "Connect to a server to edit its settings", c.on_surface_variant, true);
+        return;
+    }
+    const scroll = dvui.scrollArea(@src(), .{}, at(0, 82, w, h - 82).override(.{ .id_extra = m.settings_tab }));
+    defer scroll.deinit();
+    const width = w - 12;
+    const contents: f32 = switch (m.settings_tab) {
+        0, 1 => if (width > 958) 568 else 1090,
+        2 => 352 + f(m.data.hosts.len) * 84,
+        3 => if (width < 860) 1058 else 592,
+        else => unreachable,
+    };
+    const box = dvui.box(@src(), .{}, .{ .min_size_content = .{ .w = width, .h = contents } });
+    defer box.deinit();
+    switch (m.settings_tab) {
+        0 => general(m, width),
+        1 => security(m, width),
+        2 => servers(m, width),
+        3 => subscriptions(m, width),
+        else => unreachable,
+    }
+}
+
+pub fn editor(m: *Model, w: f32) void {
+    const which = m.subject.slice();
+    const c = ui.colors();
+    const half = (w - 14) / 2;
+    const right = 40 + half;
+    if (ui.eql(which, "history")) {
+        field(m, 0, "History retention in days", 26, 75, w);
+        field(m, 1, "Idle timeout in seconds", 26, 149, w);
+        field(m, 2, "Remove rules after inactive days · 0 to disable", 26, 223, w);
+    } else if (ui.eql(which, "watchlist")) {
+        field(m, 0, "Watched ports · comma separated", 26, 75, w);
+        field(m, 1, "Additional protected management ports", 26, 149, w);
+        const config = md3.TextField{ .style = .outlined, .label = "Blocklist · IP addresses or domains" };
+        _ = md3.textField(@src(), &m.blocked, config, tagged(26, 223, w, 56, "blocked"));
+        ui.text(26, 298, w, 28, .body_medium, "Protected ports cannot be removed through a client.", c.on_surface_variant);
+        ui.text(26, 328, w, 28, .body_medium, "Blocklist matches use your detection action.", c.on_surface_variant);
+    } else {
+        field(m, 0, "Baseline multiplier", 26, 68, half);
+        const slider = md3.Slider{ .min = 1.5, .max = 25, .intervals = 47 };
+        if (md3.slider(@src(), &m.threshold, slider, tagged(right, 72, half, 48, "sensitivity"))) m.setInput(0, fmt("{d:.1}", .{m.threshold}));
+        field(m, 1, "Sustained seconds", 26, 138, half);
+        field(m, 6, "Learning samples", right, 138, half);
+        field(m, 2, "Absolute B/s", 26, 208, half);
+        field(m, 3, "Minimum B/s", right, 208, half);
+        field(m, 7, "New region threshold in bytes", 26, 278, half);
+        _ = ui.choose(@src(), &.{ "Alert only", "Throttle", "Hard cutoff" }, &m.option, at(right, 278, half, 56));
+        field(m, 4, "Throttle Mbps", 26, 348, half);
+        field(m, 5, "Action duration in seconds", right, 348, half);
+    }
+}
+
+fn parsePorts(bytes: []const u8) ![]const u16 {
+    var list: std.ArrayList(u16) = .empty;
+    var parts = std.mem.tokenizeAny(u8, bytes, ", \t");
+    while (parts.next()) |part| {
+        const value = std.fmt.parseInt(u16, part, 10) catch return error.InvalidPort;
+        if (value == 0) return error.InvalidPort;
+        if (std.mem.findScalar(u16, list.items, value) == null) try list.append(ui.arena(), value);
+    }
+    return list.items;
+}
+
+pub fn submit(m: *Model) !api.Settings {
+    var settings = m.data.response.settings orelse return error.Disconnected;
+    const which = m.subject.slice();
+    if (ui.eql(which, "history")) {
+        settings.retention_days = try std.fmt.parseInt(u16, m.input(0), 10);
+        settings.idle_seconds = try std.fmt.parseInt(u32, m.input(1), 10);
+        settings.cleanup_days = try std.fmt.parseInt(u16, m.input(2), 10);
+    } else if (ui.eql(which, "watchlist")) {
+        settings.watched_ports = try parsePorts(m.input(0));
+        settings.extra_management = try parsePorts(m.input(1));
+        settings.blocked_hosts = std.mem.sliceTo(&m.blocked, 0);
+    } else {
+        settings.sensitivity = .{
+            .factor = try std.fmt.parseFloat(f64, m.input(0)),
+            .duration = try std.fmt.parseInt(u16, m.input(1), 10),
+            .absolute = try std.fmt.parseInt(u64, m.input(2), 10),
+            .minimum = try std.fmt.parseInt(u64, m.input(3), 10),
+            .warmup = try std.fmt.parseInt(u16, m.input(6), 10),
+        };
+        settings.anomaly_mbps = try std.fmt.parseFloat(f64, m.input(4));
+        settings.anomaly_seconds = try std.fmt.parseInt(u32, m.input(5), 10);
+        settings.geo_minimum = try std.fmt.parseInt(u64, m.input(7), 10);
+        settings.anomaly_action = @fromBackingInt(@as(u2, @intCast(m.option)));
+    }
+    try settings.validate();
+    return settings;
+}

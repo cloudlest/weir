@@ -196,6 +196,7 @@ fn editor(m: *Model, w: f32) void {
             field(m, 1, "Through · Unix seconds", 26, 142, w);
         },
         .quota => quotaFields(m, w),
+        .settings => @import("settings.zig").editor(m, w),
         .limit, .bulk_limit => {
             const bulk = m.dialog == .bulk_limit;
             const y: f32 = if (bulk) 72 else 146;
@@ -254,6 +255,7 @@ fn submit(m: *Model) !void {
             m.preferences.seed = try std.fmt.parseInt(u24, value, 16);
             return;
         },
+        .settings => .{ .settings = try @import("settings.zig").submit(m) },
         .profile => .{ .create_profile = .{ .name = path } },
         .bulk_limit => {
             const up = try decimal(m, 1);
@@ -320,7 +322,11 @@ fn errorLabel(err: anyerror) []const u8 {
 pub fn draw(m: *Model) void {
     if (m.dialog == .none) nextPrompt(m);
     if (m.dialog == .none or simple(m)) return;
-    const form = layout(m.dialog);
+    var form = layout(m.dialog);
+    if (m.dialog == .settings) {
+        if (ui.eql(m.subject.slice(), "history")) form = .{ .title = "History and cleanup", .height = 392 };
+        if (ui.eql(m.subject.slice(), "watchlist")) form = .{ .title = "Ports and blocklist", .height = 474 };
+    }
     const screen = dvui.windowRect();
     const w = @min(screen.w - 32, 554);
     const h = form.height;

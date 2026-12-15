@@ -109,6 +109,10 @@ pub fn data(a: std.mem.Allocator) !Model.Data {
             .limits = &.{ .{ .app = sync, .up_mbps = 20 }, .{ .app = "*", .down_mbps = 100, .up_mbps = 50 } },
             .rules = &.{ .{ .app = browser, .inbound = false, .outbound = true }, .{ .app = "/usr/bin/curl", .outbound = false } },
         },
+        .hosts = &.{
+            .{ .name = "Studio", .address = "studio.example.org", .token_file = "/home/user/studio.key" },
+            .{ .name = "Production", .address = "192.0.2.94", .token_file = "/home/user/production.key" },
+        },
         .choices = rows.items,
         .detail = detail,
     };
