@@ -1,0 +1,41 @@
+Weir   Local traffic monitor and network guard
+
+  weir COMMAND [--json | --csv] [--output FILE] [--host NAME|ADDRESS] [--token-file FILE]
+
+Inspect
+  status | flows | usage | geo | history | dashboard | alerts | settings
+  watch [--count N] [--json]                Stream one JSON object per update
+  hash ABSOLUTE_PATH                        SHA-256 of an observed executable
+  alerts read|unread ID|all
+  snooze on|off                             Mute notifications for 24 hours
+  incognito on|off [--app PATH]             Exclude traffic from history
+  history clear --yes                       Preserve rules and quota counters
+
+Protect
+  firewall on|off
+  firewall mode allow|ask|lockdown
+  profiles [create|switch|remove NAME]
+  rules [allow|block|remove PATH] [--direction in|out|both]
+  limits [set --up MBPS --down MBPS --burst-ms N | remove] [--app PATH]
+  quotas [add --size 500GB --cycle monthly --direction out --action cutoff | remove ID]
+         [--app PATH] [--rolling] [--warning 70] [--urgent 90] [--fallback 1]
+  settings set FIELD VALUE                  Use JSON for lists or nested objects
+  apply JSON_ARRAY [--revision N]           Commit a batch atomically
+
+  Omit --app for global limits or use cgroup:ID on Linux. A zero speed removes
+  that direction. Quota cycles are hourly, daily, weekly, monthly or custom
+  with --seconds N. Actions are alert, throttle or cutoff. All units are decimal.
+
+Filter
+  --window 5m|3h|24h|7d|30d|all   --from UNIX --to UNIX   --at UNIX   --step SECONDS
+  --app PATH   --peer NAME|IP   --country ISO   --protocol HTTPS   --scope wan|lan|both
+  --group app|host|protocol|country|path   --max 1..2000   --offset N
+  --unread   --severity info|warning|critical   --type KIND   --sort date|app|kind|severity
+
+Connect
+  hosts [add NAME ADDRESS --token-file PATH [--port 7010] | remove NAME]
+  keygen FILE                                Create a private 256-bit TLS token
+  --run-dir DIR                             Override the local runtime directory
+
+Exit codes are 0 for success, 2 for invalid input, 3 for transport failure,
+4 for denied access, 5 for a rejected operation and 6 for a local file error.

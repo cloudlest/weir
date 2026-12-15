@@ -33,6 +33,19 @@ pub fn build(b: *std.Build) void {
     tests.dependOn(&b.addRunArtifact(transport_tests).step);
     b.step("check-transport", "Compile platform transport tests").dependOn(&transport_tests.step);
 
+    const cli = b.createModule(.{
+        .root_source_file = b.path("src/cli/main.zig"),
+        .target = target,
+        .optimize = optimize,
+        .link_libc = true,
+    });
+    cli.addImport("core", core);
+    cli.addImport("transport", transport);
+    const terminal = b.addExecutable(.{ .name = "weir", .root_module = cli });
+    b.installArtifact(terminal);
+    b.step("cli", "Build the command line client").dependOn(&b.addInstallArtifact(terminal, .{}).step);
+    tests.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = cli })).step);
+
     const sqlite = b.dependencyLazy("sqlite", .{}) catch return;
     const database = b.createModule(.{
         .target = target,
