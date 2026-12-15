@@ -40,7 +40,7 @@ fn setting(m: *Model, x: f32, y: f32, w: f32, label: []const u8, comptime key: [
 fn appearance(m: *Model, w: f32) void {
     const c = ui.colors();
     const p = &m.preferences;
-    block(0, 0, w, 559, "Desktop");
+    block(0, 0, w, 540, "Desktop");
     _ = switchRow(@src(), 0, 55, w, "Dark theme", &p.dark, false);
     _ = switchRow(@src(), 0, 107, w, "Expanded navigation", &p.drawer, false);
     _ = switchRow(@src(), 0, 159, w, "Minimize to tray", &p.tray, false);
@@ -49,24 +49,24 @@ fn appearance(m: *Model, w: f32) void {
     ui.text(22, 286, w - 240, 48, .body_large, "Speed units", c.on_surface);
     var units: usize = @intFromBool(!p.bits);
     if (ui.segment(@src(), &.{ "Bits/s", "Bytes/s" }, &units, tagged(w - 218, 286, 196, 48, "units"))) p.bits = units == 0;
-    ui.text(22, 349, w - 242, 56, .body_large, "Contrast", c.on_surface);
-    _ = ui.choose(@src(), &.{ "Standard", "Medium", "High" }, &p.contrast, tagged(w - 218, 349, 196, 56, "contrast"));
-    ui.text(22, 419, w - 242, 56, .body_large, "Graph colors", c.on_surface);
-    _ = ui.choose(@src(), &.{ "Use theme", "Blue / amber", "Mint / rose" }, &p.palette, tagged(w - 218, 419, 196, 56, "palette"));
-    ui.text(22, 492, w - 226, 48, .body_large, "Theme seed", c.on_surface);
-    ui.fill(w - 203, 505, 22, 22, 11, p.seed);
+    ui.text(22, 344, w - 242, 48, .body_large, "Contrast", c.on_surface);
+    _ = ui.chooseOnCard(@src(), &.{ "Standard", "Medium", "High" }, &p.contrast, tagged(w - 218, 344, 196, 48, "contrast"));
+    ui.text(22, 402, w - 242, 48, .body_large, "Graph colors", c.on_surface);
+    _ = ui.chooseOnCard(@src(), &.{ "Use theme", "Blue / amber", "Mint / rose" }, &p.palette, tagged(w - 218, 402, 196, 48, "palette"));
+    ui.text(22, 464, w - 226, 48, .body_large, "Theme seed", c.on_surface);
+    ui.fill(w - 203, 477, 22, 22, 11, p.seed);
     const seed = fmt("#{X:0>6}", .{p.seed});
-    if (ui.action(@src(), seed, .tonal, false, tagged(w - 163, 492, 141, 48, "edit-color"))) m.open(.palette, seed);
+    if (ui.action(@src(), seed, .tonal, false, tagged(w - 163, 464, 141, 48, "edit-color"))) m.open(.palette, seed);
 }
 
 fn general(m: *Model, w: f32) void {
     const split = w > 958;
     const size = if (split) (w - 16) / 2 else w;
     const x = if (split) size + 16 else 0;
-    const y: f32 = if (split) 0 else 575;
+    const y: f32 = if (split) 0 else 556;
     const c = ui.colors();
     appearance(m, size);
-    block(x, y, size, 559, "Privacy and history");
+    block(x, y, size, 540, "Privacy and history");
     const settings = m.data.response.settings orelse {
         ui.text(x + 22, y + 62, size - 44, 42, .body_large, "Connect to a host to edit history settings.", c.on_surface_variant);
         return;
@@ -90,7 +90,7 @@ fn general(m: *Model, w: f32) void {
     const info = if (settings.incognito) "Logging paused" else "Stored locally";
     ui.text(x + 207, y + 435, size - 216, 48, .body_medium, info, c.on_surface_variant);
     ui.text(x + 22, y + 496, size - 44, 32, .body_small, "Clearing history preserves quotas and firewall rules.", c.on_surface_variant);
-    const foot = y + 575;
+    const foot = y + 556;
     const status = m.status();
     const info_text = fmt("{s}   ·   {s}   ·   {d} lost events   ·   City database {s}   ·   ASN database {s}", .{
         m.active_host.slice(), @tagName(status.backend), status.dropped_events, if (status.geo_loaded) "loaded" else "off", if (status.asn_loaded) "loaded" else "off",
@@ -162,7 +162,7 @@ fn security(m: *Model, w: f32) void {
     m.profile_choice = displayed;
     for (profiles, choices) |profile, *item| item.* = .{ .label = profile.name };
     if (profiles.len == 0) return;
-    _ = md3.dropdown(@src(), choices, &m.profile_choice, .{}, at(x + 22, y + 419, size - 189, 56));
+    _ = ui.select(@src(), choices, &m.profile_choice, .{ .surface = .subtle }, at(x + 22, y + 423, size - 189, 48));
     const name = profiles[m.profile_choice].name;
     const protected = disabled or ui.eql(name, "Home") or ui.eql(name, active);
     if (ui.action(@src(), "Remove", .outlined, protected, tagged(x + size - 147, y + 423, 125, 48, "delete-profile"))) m.open(.remove_profile, name);
@@ -250,17 +250,17 @@ fn subscriptions(m: *Model, w: f32) void {
 
 pub fn draw(m: *Model, w: f32, h: f32) void {
     const c = ui.colors();
-    const wide = w > 820;
-    if (wide) _ = md3.topAppBar(@src(), "Settings", .{}, at(0, 0, w, 64));
-    const x: f32 = if (wide) 192 else 0;
-    const nav = at(x, 8, @min(w - x, 568), 48);
-    _ = md3.tabs(@src(), &destinations, &m.settings_tab, .{}, nav);
+    const wide = w > 760;
+    if (wide) ui.text(2, 0, 160, 48, .headline_medium, "Settings", c.on_surface);
+    const tab_w = if (wide) @min(w - 176, 468) else w;
+    const nav = at(if (wide) w - tab_w else 0, 0, tab_w, 48);
+    _ = ui.pillTabs(@src(), &destinations, &m.settings_tab, false, nav);
     const offline = m.data.response.status == null;
     if (offline and (m.settings_tab == 1 or m.settings_tab == 3)) {
         md3.design.label(ui.rect(0, h / 2 - 24, w, 48), .title_large, "Connect to a server to edit its settings", c.on_surface_variant, true);
         return;
     }
-    const scroll = dvui.scrollArea(@src(), .{}, at(0, 82, w, h - 82).override(.{ .id_extra = m.settings_tab }));
+    const scroll = dvui.scrollArea(@src(), .{}, at(0, 62, w, h - 62).override(.{ .id_extra = m.settings_tab }));
     defer scroll.deinit();
     const width = w - 12;
     const contents: f32 = switch (m.settings_tab) {
@@ -306,7 +306,7 @@ pub fn editor(m: *Model, w: f32) void {
         field(m, 2, "Absolute B/s", 26, 208, half);
         field(m, 3, "Minimum B/s", right, 208, half);
         field(m, 7, "New region threshold in bytes", 26, 278, half);
-        _ = ui.choose(@src(), &.{ "Alert only", "Throttle", "Hard cutoff" }, &m.option, at(right, 278, half, 56));
+        _ = ui.chooseOnCard(@src(), &.{ "Alert only", "Throttle", "Hard cutoff" }, &m.option, at(right, 282, half, 48));
         field(m, 4, "Throttle Mbps", 26, 348, half);
         field(m, 5, "Action duration in seconds", right, 348, half);
     }

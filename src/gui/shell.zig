@@ -48,9 +48,9 @@ fn title(m: *Model, state: Frame) md3.TitleBar.Result {
     {
         const slot = bar.leading();
         defer slot.deinit();
-        ui.fill(14, 11, 38, 38, 13, c.primary);
-        ui.icon(21, 18, 24, icons.water, c.on_primary);
-        ui.text(64, 10, 66, 40, .headline_small, "Weir", c.on_surface);
+        ui.fill(14, 12, 36, 36, 12, c.primary);
+        ui.icon(20, 18, 24, icons.water, c.on_primary);
+        ui.text(60, 12, 62, 36, .headline_small, "Weir", c.on_surface);
         const hosts = m.data.hosts;
         const name = m.active_host.slice();
         const direct = !std.ascii.eqlIgnoreCase(name, "localhost") and for (hosts) |host| {
@@ -60,15 +60,17 @@ fn title(m: *Model, state: Frame) md3.TitleBar.Result {
         var selected: usize = 0;
         list[0] = .{ .label = "Localhost", .icon = glyph("Local", icons.laptop) };
         for (hosts, 1..) |host, i| {
-            list[i] = .{ .label = host.name, .supporting = host.address };
+            list[i] = .{ .label = host.name, .supporting = host.address, .icon = glyph("Remote", icons.network) };
             if (ui.eql(host.name, m.active_host.slice())) selected = i;
         }
         if (direct) {
             selected = hosts.len + 1;
-            list[selected] = .{ .label = name };
+            list[selected] = .{ .label = name, .icon = glyph("Remote", icons.network) };
         }
         list[list.len - 1] = .{ .label = "Manage servers", .icon = glyph("Settings", icons.cog) };
-        if (md3.dropdown(@src(), list, &selected, .{ .style = .filled, .disabled = m.busy }, at(134, 2, 170, 56).override(.{ .tag = "host" }))) {
+        const host_icon = glyph("Host", if (selected == 0) icons.laptop else icons.network);
+        const host_cfg: ui.controls.Dropdown = .{ .surface = .tonal, .disabled = m.busy, .leading = host_icon, .visual_height = 36, .radius = 18 };
+        if (ui.select(@src(), list, &selected, host_cfg, at(130, 6, 178, 48).override(.{ .tag = "host" }))) {
             if (selected == list.len - 1) {
                 m.page = @backingInt(Model.Page.settings);
                 m.settings_tab = 2;
@@ -109,12 +111,12 @@ fn title(m: *Model, state: Frame) md3.TitleBar.Result {
 
 fn monitor(m: *Model, w: f32, h: f32) void {
     const c = ui.colors();
-    if (md3.tabs(@src(), &tabs, &m.view, .{}, at(0, 0, 338, 52))) {
+    if (ui.pillTabs(@src(), &tabs, &m.view, false, at(0, 0, 312, 48))) {
         m.timeline = .{};
         m.changed = true;
     }
     var window = m.window;
-    if (ui.choose(@src(), &Model.windows, &window, at(w - 168, 0, 168, 56).override(.{ .tag = "period" }))) {
+    if (ui.choose(@src(), &Model.windows, &window, at(w - 156, 0, 156, 48).override(.{ .tag = "period" }))) {
         if (window == 9) {
             m.open(.custom, "");
             const now = m.status().tick.time;
@@ -128,7 +130,7 @@ fn monitor(m: *Model, w: f32, h: f32) void {
         }
     }
     if (m.view == 0) {
-        if (ui.choose(@src(), &.{ "All traffic", "Apps", "Traffic type", "Paths", "Hosts", "Countries" }, &m.facet, at(w - 348, 0, 166, 56))) {
+        if (ui.choose(@src(), &.{ "All traffic", "Apps", "Traffic type", "Paths", "Hosts", "Countries" }, &m.facet, at(w - 324, 0, 156, 48))) {
             m.filter = .{};
             m.timeline = .{};
             m.changed = true;
@@ -146,20 +148,20 @@ fn monitor(m: *Model, w: f32, h: f32) void {
                 list.append(ui.arena(), .{ .label = label }) catch return;
                 values.append(ui.arena(), row.name) catch return;
             }
-            const choose = md3.Dropdown{ .placeholder = "Choose a filter" };
-            const x: f32 = if (w < 906) 0 else w - 568;
-            const y: f32 = if (w < 906) 58 else 0;
-            if (md3.dropdown(@src(), list.items, &selected, choose, at(x, y, 206, 56))) {
+            const choose: ui.controls.Dropdown = .{ .placeholder = "Choose a filter" };
+            const x: f32 = if (w < 860) 0 else w - 532;
+            const y: f32 = if (w < 860) 52 else 0;
+            if (ui.select(@src(), list.items, &selected, choose, at(x, y, 196, 48))) {
                 m.filter = .{ .group = group, .value = .init(values.items[selected]) };
                 m.timeline = .{};
                 m.changed = true;
             }
         }
     }
-    if (m.view == 1 and w > 795) {
-        if (ui.segment(@src(), &.{ "Both", "External", "Local" }, &m.scope, at(w - 448, 0, 262, 48))) m.changed = true;
+    if (m.view == 1 and w > 760) {
+        if (ui.segment(@src(), &.{ "Both", "External", "Local" }, &m.scope, at(w - 420, 0, 252, 48))) m.changed = true;
     }
-    const margin: f32 = if (m.view == 0 and m.facet > 0 and w < 906) 118 else 72;
+    const margin: f32 = if (m.view == 0 and m.facet > 0 and w < 860) 108 else 60;
     const body = dvui.box(@src(), .{}, at(0, margin, w, h - margin).override(.{ .id_extra = m.view }));
     defer body.deinit();
     if (m.data.response.status == null) {

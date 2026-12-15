@@ -106,13 +106,17 @@ fn contains(polygon: []const Point, p: Point) bool {
 
 fn world(project: Projection, area: dvui.RectScale, active: []const Flow) ?Polygon {
     const c = ui.colors();
-    const a = ui.arena();
+    const a = dvui.currentWindow().lifo();
     const mouse = dvui.currentWindow().mouse_pt;
     var hover: ?Polygon = null;
     var bytes: []const u8 = @embedFile("world.bin");
-    var mesh = dvui.Triangles.Builder.init(a, bytes.len / 4, bytes.len / 2 / 3 * 3) catch return null;
+    var mesh = dvui.Triangles.Builder.init(a, 10500, 30000) catch return null;
     defer mesh.deinit(a);
     var outlines: std.ArrayList(dvui.Path) = .empty;
+    defer {
+        for (outlines.items) |p| a.free(p.segments);
+        outlines.deinit(a);
+    }
     const land = ui.blend(c.surface_container_highest, c.secondary, 0.18);
     var seen: [26 * 26]bool = @splat(false);
     for (active) |flow| {
@@ -146,7 +150,7 @@ fn world(project: Projection, area: dvui.RectScale, active: []const Flow) ?Polyg
     // Tessellation adds joins and antialiasing vertices. Bound each draw to fit DVUI's 16-bit indices at every zoom level.
     var batches = std.mem.window(dvui.Path, outlines.items, 24, 24);
     while (batches.next()) |paths| {
-        dvui.Path.stroke(paths, .{ .thickness = 0.72 * area.s, .color = .{ .color = ui.color(c.surface_container_lowest) }, .closed = true });
+        dvui.Path.stroke(paths, .{ .thickness = 0.72 * area.s, .color = .{ .color = ui.color(c.surface_container_lowest) }, .closed = true, .join = .bevel });
     }
     return hover;
 }

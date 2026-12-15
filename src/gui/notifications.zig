@@ -62,7 +62,7 @@ fn subscribe(self: *Notifications, host: Model.Text) !void {
     const request = api.Request{ .op = .watch, .query = .{ .events_only = true, .max = 64 } };
     try connection.send(.request, 1, try api.encode(a, request));
     while (!self.stopping.load(.acquire)) {
-        _ = arena.reset(.retain_capacity);
+        _ = arena.reset(.{ .retain_with_limit = 256 * 1024 });
         const response = try connection.response(a, .watch);
         if (!std.mem.eql(u8, host.slice(), self.current().slice())) return;
         if (!response.ok) return error.SubscriptionFailed;

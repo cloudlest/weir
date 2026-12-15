@@ -83,9 +83,26 @@ lost: u64 = 0,
 discarded: u64 = 0,
 dns: bool = false,
 sni: bool = false,
+city_map: ?[]align(std.heap.page_size_min) const u8 = null,
+asn_map: ?[]align(std.heap.page_size_min) const u8 = null,
 
-fn database(io: std.Io, a: Allocator, path: []const u8) !?core.geo.Database {
+fn database(io: std.Io, a: Allocator, path: []const u8, mapped: *?[]align(std.heap.page_size_min) const u8) !?core.geo.Database {
     if (path.len == 0) return null;
+    if (linux) {
+        const file = try std.Io.Dir.cwd().openFile(io, path, .{});
+        defer file.close(io);
+        const stat = try file.stat(io);
+        if (stat.size > 1024 * 1024 * 1024) return error.FileTooBig;
+        if (stat.size > 0) {
+            const ptr = try std.posix.mmap(null, @intCast(stat.size), .{ .READ = true }, .{ .TYPE = .PRIVATE }, file.handle, 0);
+            mapped.* = ptr;
+            errdefer {
+                std.posix.munmap(ptr);
+                mapped.* = null;
+            }
+            return try core.geo.Database.open(ptr);
+        }
+    }
     const bytes = try std.Io.Dir.cwd().readFileAlloc(io, path, a, .limited(1024 * 1024 * 1024));
     return try core.geo.Database.open(bytes);
 }
@@ -105,8 +122,10 @@ pub fn open(init: std.process.Init, options: Config, config: Store.Config, now: 
         .geo = .{},
         .window = .init(init.gpa),
     };
-    p.geo.city = try database(init.io, a, options.city);
-    p.geo.asn = try database(init.io, a, options.asn);
+    p.geo.city = try database(init.io, a, options.city, &p.city_map);
+    errdefer if (p.city_map) |m| std.posix.munmap(m);
+    p.geo.asn = try database(init.io, a, options.asn, &p.asn_map);
+    errdefer if (p.asn_map) |m| std.posix.munmap(m);
     try p.replaceStored(a, config, now);
     if (probe_start(handle) != 0) return error.AttachFailed;
     return p;
@@ -114,6 +133,8 @@ pub fn open(init: std.process.Init, options: Config, config: Store.Config, now: 
 
 pub fn close(self: *Probe) void {
     if (supported) probe_close(self.handle);
+    if (self.city_map) |m| std.posix.munmap(m);
+    if (self.asn_map) |m| std.posix.munmap(m);
     self.window.deinit();
 }
 

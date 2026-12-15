@@ -12,8 +12,9 @@ const ui = @import("ui.zig");
 const sdl = dvui.backend.c;
 const mem = std.mem;
 
-pub const dvui_app: dvui.App = .{
-    .config = .{ .options = .{
+fn start() dvui.App.StartOptions {
+    _ = sdl.SDL_SetAppMetadata("Weir", "0.1.0", "weir");
+    return .{
         .title = "Weir",
         .app = "weir",
         .org = "weir",
@@ -22,7 +23,11 @@ pub const dvui_app: dvui.App = .{
         .transparent = true,
         .persist_window_geometry = false,
         .window_init_options = .{ .keybinds_zoom = false },
-    } },
+    };
+}
+
+pub const dvui_app: dvui.App = .{
+    .config = .{ .startFn = start },
     .initFn = init,
     .deinitFn = deinit,
     .frameFn = frame,

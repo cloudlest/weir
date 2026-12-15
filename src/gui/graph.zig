@@ -90,36 +90,48 @@ fn plot(area: dvui.RectScale, data: Series, down: bool, ink: u24, mini: bool) vo
     const bounds = area.r;
     const clip = dvui.clip(bounds.outsetAll(1));
     defer dvui.clipSet(clip);
+    const lifo = dvui.currentWindow().lifo();
     const tint = color(ink);
     const top = tint.opacity(if (mini) 0.14 else 0.26);
     const bottom = tint.opacity(if (mini) 0.07 else 0.025);
-    var path = dvui.Path.Builder.init(ui.arena());
-    defer path.deinit();
-    const n = data.rows.len * 3 + 2;
-    var mesh = dvui.Triangles.Builder.init(ui.arena(), n * 2, n * 6) catch return;
-    defer mesh.deinit(ui.arena());
-    var previous: u64 = 0;
     const count = data.rows.len;
-    for (0..count) |i| {
+    const max_pts = @max(64, @as(usize, @intFromFloat(@max(64, bounds.w))));
+    const stride = @max(1, count / max_pts);
+    const n = (count + stride - 1) / stride * 3 + 2;
+    var path = dvui.Path.Builder.init(lifo);
+    defer path.deinit();
+    var mesh = dvui.Triangles.Builder.init(lifo, n * 2, n * 6) catch return;
+    defer mesh.deinit(lifo);
+    var previous: u64 = 0;
+    var i: usize = 0;
+    while (i < count) {
         const row = data.rows[i];
         const x = bounds.x + bounds.w * data.x(row.time);
         const y = bounds.y + bounds.h * data.y(row, down);
-        const gap = i > 0 and row.time -| previous > data.step * 2;
-        const next_gap = i + 1 < count and data.rows[i + 1].time -| row.time > data.step * 2;
+        const gap = i > 0 and row.time -| previous > data.step * 2 * stride;
+        const next_i = if (i + stride < count) i + stride else if (i + 1 < count) count - 1 else count;
+        const next_gap = next_i < count and data.rows[next_i].time -| row.time > data.step * 2 * stride;
         if (gap or i == 0) {
             const start_x = @max(bounds.x, x - @max(1, bounds.w * ui.ratio(data.step, data.last -| data.first)));
             vertex(&path, &mesh, start_x, bounds.y + bounds.h, bounds.y + bounds.h, top, bottom);
         }
         const opacity = if (mini) 0.14 else 0.065 + 0.30 * (1 - data.y(row, down));
         vertex(&path, &mesh, x, y, bounds.y + bounds.h, tint.opacity(opacity), bottom);
-        if (next_gap or i == count - 1) {
+        if (next_gap or i + 1 == count) {
             const end_x = @min(bounds.x + bounds.w, x + @max(1, bounds.w * ui.ratio(data.step, data.last -| data.first)));
             vertex(&path, &mesh, end_x, bounds.y + bounds.h, bounds.y + bounds.h, top, bottom);
         }
         previous = row.time;
+        if (i + 1 == count) break;
+        i = @min(count - 1, i + stride);
     }
     dvui.renderTriangles(mesh.build_unowned(), null) catch return;
-    ui.strokePath(&path, area.s * @as(f32, if (mini) 1.2 else 2.4), tint.opacity(if (mini) 0.8 else 1));
+    dvui.Path.stroke(&.{path.build()}, .{
+        .thickness = area.s * @as(f32, if (mini) 1.2 else 2.4),
+        .color = .{ .color = tint.opacity(if (mini) 0.8 else 1) },
+        .join = .bevel,
+        .endcap_style = .none,
+    });
 }
 
 fn vertex(path: *dvui.Path.Builder, mesh: *dvui.Triangles.Builder, x: f32, y: f32, base: f32, top: dvui.Color, bottom: dvui.Color) void {

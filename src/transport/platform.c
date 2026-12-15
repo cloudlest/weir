@@ -239,6 +239,15 @@ int weir_write(uintptr_t fd, int local,const void *data,unsigned size) {
 }
 void weir_close(uintptr_t fd,int local) { close((int)fd); }
 void weir_remove_socket(const char *path) { unlink(path); }
+int weir_run_dir(const char *path) {
+    struct stat st;
+    if (lstat(path, &st) || !S_ISDIR(st.st_mode)) return -1;
+    if (geteuid() == 0) {
+        if (st.st_uid != 0) return -1;
+        if (chown(path, 0, weir_group()) || chmod(path, 0750)) return -1;
+    } else if (chmod(path, 0700)) return -1;
+    return 0;
+}
 #else
 static HANDLE create_pipe(int first) {
     SECURITY_ATTRIBUTES sa={sizeof sa,NULL,FALSE};
@@ -334,6 +343,7 @@ void weir_close(uintptr_t fd,int local) {
     else closesocket((SOCKET)fd);
 }
 void weir_remove_socket(const char *path) { (void)path; }
+int weir_run_dir(const char *path) { (void)path; return 0; }
 #endif
 
 uint16_t weir_bound_port(uintptr_t socket) {

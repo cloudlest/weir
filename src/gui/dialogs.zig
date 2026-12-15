@@ -138,7 +138,7 @@ fn quotaFields(m: *Model, w: f32) void {
     field(m, 1, "Total data", left, 138, half);
     _ = ui.segment(@src(), &.{ "MB", "GB", "TB" }, &m.units, at(right, 142, half, 48));
     _ = ui.segment(@src(), &.{ "Download", "Upload", "Combined" }, &m.direction, at(left, 206, w, 48));
-    _ = ui.choose(@src(), &.{ "Hourly", "Daily", "Weekly", "Monthly", "Custom" }, &m.cycle, at(left, 266, half, 56));
+    _ = ui.chooseOnCard(@src(), &.{ "Hourly", "Daily", "Weekly", "Monthly", "Custom" }, &m.cycle, at(left, 270, half, 48));
     if (m.cycle == 4) {
         field(m, 5, "Interval in seconds", right, 266, half);
     } else {
@@ -147,7 +147,7 @@ fn quotaFields(m: *Model, w: f32) void {
     }
     field(m, 2, "Warning %", left, 336, half);
     field(m, 3, "Urgent %", right, 336, half);
-    _ = ui.choose(@src(), &.{ "Alert only", "Throttle", "Hard cutoff" }, &m.quota_action, at(left, 406, half, 56));
+    _ = ui.chooseOnCard(@src(), &.{ "Alert only", "Throttle", "Hard cutoff" }, &m.quota_action, at(left, 410, half, 48));
     if (m.quota_action == 1) {
         field(m, 4, "Fallback Mbps", right, 406, half);
     } else {
