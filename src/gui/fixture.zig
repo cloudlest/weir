@@ -58,6 +58,15 @@ pub fn data(a: std.mem.Allocator) !Model.Data {
         }
     }
     std.mem.sort(api.Usage, rows.items, {}, rank);
+    const trends = try a.alloc(api.Trend, sample.count);
+    for (flows, trends) |flow, *trend| {
+        trend.* = .{ .app = flow.app };
+        for (&trend.bytes, 0..) |*amount, i| {
+            for (sample.generate(now - 299 + i * 13)) |point| {
+                if (eq(point.app, flow.app)) amount.* += point.down + point.up;
+            }
+        }
+    }
     const sync = "/usr/bin/syncthing";
     const browser = "/usr/bin/firefox";
     const quotas = &[_]core.policy.Quota{
@@ -95,6 +104,7 @@ pub fn data(a: std.mem.Allocator) !Model.Data {
             .history = ticks,
             .usage = rows.items,
             .alerts = alerts,
+            .trends = trends,
             .quotas = quotas,
             .limits = &.{ .{ .app = sync, .up_mbps = 20 }, .{ .app = "*", .down_mbps = 100, .up_mbps = 50 } },
             .rules = &.{ .{ .app = browser, .inbound = false, .outbound = true }, .{ .app = "/usr/bin/curl", .outbound = false } },
@@ -103,3 +113,12 @@ pub fn data(a: std.mem.Allocator) !Model.Data {
         .detail = detail,
     };
 }
+
+pub const prompt = api.Alert{
+    .id = 60,
+    .time = now,
+    .kind = .ask,
+    .app = "/usr/bin/syncthing",
+    .message = "Approve outbound connections · backup.example.org?",
+    .inbound = false,
+};

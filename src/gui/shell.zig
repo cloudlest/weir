@@ -213,8 +213,15 @@ pub fn draw(m: *Model, frame: Frame) md3.TitleBar.Result {
         const h = height - 42;
         const inner = dvui.box(@src(), .{}, at(24, 18, w, h));
         defer inner.deinit();
-        monitor(m, w, h);
+        const current: Model.Page = @fromBackingInt(m.page);
+        const page = if (m.data.response.status == null) Model.Page.monitor else current;
+        switch (page) {
+            .protect => @import("protect.zig").draw(m, w, h),
+            .limits => @import("limits.zig").draw(m, w, h),
+            else => monitor(m, w, h),
+        }
     }
+    @import("dialogs.zig").draw(m);
     if (m.notice.slice().len > 0) {
         const snack = at(size.w / 2 - 208, size.h - 88, 416, 54).override(.{ .id_extra = m.notice_id });
         if (md3.snackbar(@src(), m.notice.slice(), .{ .close = true }, snack) != .none) m.notice = .{};

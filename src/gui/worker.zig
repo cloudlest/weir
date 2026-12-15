@@ -231,7 +231,8 @@ pub fn collect(self: *Worker, m: *Model) void {
     self.working = false;
     if (job.action != null) m.busy = false;
     if (!mem.eql(u8, job.host.slice(), m.active_host.slice())) return job.destroy();
-    if (job.applied) m.draft = .{};
+    if (job.applied and m.bulk_apply) m.draft = .{};
+    if (job.action != null) m.bulk_apply = false;
     if (job.note.slice().len != 0) m.note(job.note.slice());
     if (job.digest) |digest| m.open(.hash, digest);
     if (job.generation != self.generation) {

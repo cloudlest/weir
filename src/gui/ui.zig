@@ -171,3 +171,28 @@ pub fn flag(x: f32, y: f32, code: []const u8) []const u8 {
     icon(x + 3, y, 18, icons.globe, colors().on_surface_variant);
     return "Unknown";
 }
+
+pub fn action(src: Source, label: []const u8, style: @FieldType(md3.Button, "style"), disabled: bool, opts: dvui.Options) bool {
+    return md3.button(src, label, .{ .style = style, .disabled = disabled }, opts);
+}
+
+pub fn heading(label: []const u8, detail: []const u8, w: f32) void {
+    const c = colors();
+    text(0, 0, w, 36, .headline_medium, label, c.on_surface);
+    text(0, 38, w, 24, .body_medium, detail, c.on_surface_variant);
+}
+
+pub fn tagged(x: f32, y: f32, w: f32, h: f32, tag: []const u8) dvui.Options {
+    return at(x, y, w, h).override(.{ .tag = tag });
+}
+
+pub fn pathId(path: []const u8) usize {
+    return @truncate(std.hash.Wyhash.hash(0, path));
+}
+
+pub fn chipLabel(x: f32, y: f32, width: f32, label: []const u8, active: bool) void {
+    const c = colors();
+    const bg = if (active) c.primary_container else c.surface_container_high;
+    const ink = if (active) c.on_primary_container else c.on_surface_variant;
+    pill(x, y, width, label, bg, ink);
+}

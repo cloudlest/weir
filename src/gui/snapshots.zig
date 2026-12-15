@@ -33,5 +33,59 @@ test "desktop themes" {
             try dvui.testing.settle(frame);
             try t.snapshot(@src(), frame, .{ .path = theme ++ "-" ++ view });
         }
+        model.page = 1;
+        try dvui.testing.settle(frame);
+        try t.snapshot(@src(), frame, .{ .path = theme ++ "-protect" });
+        const draft = model.draft.get("/usr/bin/syncthing", data.response.revision).?;
+        draft.selected = true;
+        draft.outbound = false;
+        try dvui.testing.settle(frame);
+        try t.snapshot(@src(), frame, .{ .path = theme ++ "-preview" });
+        model.draft = .{};
+        model.open(.lockdown, "");
+        try dvui.testing.settle(frame);
+        try t.snapshot(@src(), frame, .{ .path = theme ++ "-lockdown" });
+        model.dialog = .none;
+        model.page = 2;
+        try dvui.testing.settle(frame);
+        try t.snapshot(@src(), frame, .{ .path = theme ++ "-limits" });
+        model.quota(data.response.quotas.?[1]);
+        try dvui.testing.settle(frame);
+        try t.snapshot(@src(), frame, .{ .path = theme ++ "-quota" });
+        model.dialog = .none;
+        model.limit("/usr/bin/syncthing");
+        try dvui.testing.settle(frame);
+        try t.snapshot(@src(), frame, .{ .path = theme ++ "-limit" });
+        model.dialog = .none;
     }
+}
+
+test "compact desktop" {
+    var t = try dvui.testing.init(.{ .window_size = .{ .w = 840, .h = 620 } });
+    defer t.deinit();
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const previous = dvui.reduce_motion;
+    defer dvui.reduce_motion = previous;
+    dvui.reduce_motion = true;
+    model = .{ .data = try fixture.data(arena.allocator()) };
+    inline for (.{ "graph", "usage", "map" }, 0..) |view, i| {
+        model.view = i;
+        try dvui.testing.settle(frame);
+        try t.snapshot(@src(), frame, .{ .path = "compact-" ++ view });
+    }
+    model.view = 0;
+    model.timeline.inspect = model.status().tick.time - 91;
+    model.timeline.paused = model.status().tick.time;
+    try dvui.testing.settle(frame);
+    try t.snapshot(@src(), frame, .{ .path = "compact-inspect" });
+    model.timeline = .{};
+    inline for (.{ "protect", "limits" }, 1..) |page, i| {
+        model.page = i;
+        try dvui.testing.settle(frame);
+        try t.snapshot(@src(), frame, .{ .path = "compact-" ++ page });
+    }
+    model.data.response.pending = &.{fixture.prompt};
+    try dvui.testing.settle(frame);
+    try t.snapshot(@src(), frame, .{ .path = "compact-ask" });
 }

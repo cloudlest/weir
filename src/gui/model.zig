@@ -75,6 +75,8 @@ pub const Preview = struct {
     inbound: ?bool = null,
     outbound: ?bool = null,
     limit: ?f64 = null,
+    down: f64 = 0,
+    burst_ms: u32 = 1000,
 
     pub fn dirty(self: Preview) bool {
         return self.remove or self.inbound != null or self.outbound != null or self.limit != null;
@@ -121,7 +123,7 @@ pub const Draft = struct {
                 n += 1;
             }
             if (item.limit) |up| {
-                dest[n] = .{ .limit = .{ .app = app, .up_mbps = up } };
+                dest[n] = .{ .limit = .{ .app = app, .up_mbps = up, .down_mbps = item.down, .burst_ms = item.burst_ms } };
                 n += 1;
             }
         }
@@ -129,7 +131,7 @@ pub const Draft = struct {
     }
 };
 
-pub const Dialog = enum { none, lockdown, clear, ask, quota, limit, custom, profile, server, remove_host, settings, hash };
+pub const Dialog = enum { none, lockdown, clear, ask, quota, limit, custom, profile, server, remove_host, settings, hash, rule, remove_limit, remove_quota, remove_profile, palette, bulk_limit };
 pub const Action = union(enum) {
     request: api.Request,
     hash: Text,
@@ -170,6 +172,12 @@ context_rect: ?@import("dvui").Rect.Physical = null,
 subject: Text = .{},
 confirm_id: i64 = 0,
 last_ask: i64 = 0,
+ask_inbound: bool = false,
+opened_revision: u64 = 0,
+bulk_apply: bool = false,
+threshold: f32 = 0,
+units: usize = 1,
+alert_filter: [1024]u8 = @splat(0),
 selected_flow: usize = 0,
 alert_sort: usize = 0,
 alert_type: usize = 0,
@@ -219,10 +227,11 @@ pub fn query(self: *const Model, now: u64) api.Query {
         q.sort = @fromBackingInt(@as(u2, @intCast(self.alert_sort)));
         if (self.alert_severity != 0) q.severity = @fromBackingInt(@as(u2, @intCast(self.alert_severity - 1)));
         if (self.alert_type != 0) q.kind = @fromBackingInt(@as(u4, @intCast(self.alert_type - 1)));
-        q.app = mem.sliceTo(&self.search, 0);
+        q.app = mem.sliceTo(&self.alert_filter, 0);
         return q;
     }
     if (page != .monitor) {
+        q.trends = page == .protect;
         q.window = if (page == .protect) 86400 else 300;
         return q;
     }
@@ -257,7 +266,7 @@ pub fn query(self: *const Model, now: u64) api.Query {
 pub fn edit(self: *Model, change: api.Change) void {
     const changes = @import("ui.zig").arena().alloc(api.Change, 1) catch return;
     changes[0] = change;
-    self.batch(changes, self.data.response.revision);
+    self.batch(changes, if (self.dialog != .none) self.opened_revision else self.data.response.revision);
 }
 
 pub fn batch(self: *Model, changes: []const api.Change, revision: u64) void {
@@ -277,6 +286,7 @@ pub fn input(self: *const Model, index: usize) []const u8 {
 }
 
 pub fn open(self: *Model, dialog: Dialog, subject: []const u8) void {
+    self.opened_revision = self.data.response.revision;
     self.dialog = dialog;
     self.error_text = .{};
     self.inputs = @splat(@splat(0));
@@ -292,7 +302,7 @@ pub fn limit(self: *Model, app: []const u8) void {
     for (self.data.response.limits orelse &.{}) |l| {
         if (mem.eql(u8, l.app, app)) initial = l;
     }
-    self.limit_slider = @floatCast(initial.up_mbps);
+    self.limit_slider = @floatCast(@min(100, initial.up_mbps));
     self.setInput(1, fmt("{d}", .{initial.up_mbps}));
     self.setInput(2, fmt("{d}", .{initial.down_mbps}));
     self.setInput(3, fmt("{d}", .{initial.burst_ms}));
@@ -302,6 +312,7 @@ pub fn quota(self: *Model, initial: policy.Quota) void {
     const fmt = @import("ui.zig").fmt;
     self.open(.quota, initial.app);
     self.quota_id = initial.id;
+    self.units = 1;
     self.cycle = @backingInt(initial.cycle);
     self.rolling = initial.rolling;
     self.quota_action = @backingInt(initial.action);
