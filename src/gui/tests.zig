@@ -1,5 +1,8 @@
 const std = @import("std");
 const dvui = @import("dvui");
+test {
+    _ = @import("notifications.zig");
+}
 const Model = @import("model.zig");
 const shell = @import("shell.zig");
 const fixture = @import("fixture.zig");

@@ -33,6 +33,12 @@ test "desktop themes" {
             try dvui.testing.settle(frame);
             try t.snapshot(@src(), frame, .{ .path = theme ++ "-" ++ view });
         }
+        model.open(.custom, "");
+        model.setInput(0, "2026-11-02 14:00:00");
+        model.setInput(1, "2026-11-02 15:00:00");
+        try dvui.testing.settle(frame);
+        try t.snapshot(@src(), frame, .{ .path = theme ++ "-calendar" });
+        model.dialog = .none;
         model.page = 1;
         try dvui.testing.settle(frame);
         try t.snapshot(@src(), frame, .{ .path = theme ++ "-protect" });

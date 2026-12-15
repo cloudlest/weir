@@ -118,8 +118,9 @@ fn monitor(m: *Model, w: f32, h: f32) void {
         if (window == 9) {
             m.open(.custom, "");
             const now = m.status().tick.time;
-            m.setInput(0, ui.fmt("{d}", .{now -| 3600}));
-            m.setInput(1, ui.fmt("{d}", .{now}));
+            const local = @import("local.zig");
+            m.setInput(0, local.format(ui.arena(), now -| 3600, .full));
+            m.setInput(1, local.format(ui.arena(), now, .full));
         } else {
             m.timeline = .{};
             m.window = window;

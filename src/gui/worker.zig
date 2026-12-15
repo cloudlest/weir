@@ -100,7 +100,8 @@ const Job = struct {
             if (request) |req| {
                 const result = try connection.request(a, req);
                 if (!result.ok) {
-                    self.note = .init(result.fault orelse "Change rejected");
+                    const fault = result.fault orelse "Change rejected";
+                    self.note = .init(if (mem.eql(u8, fault, "StalePolicy")) "Policy changed. Review the latest rules and try again." else fault);
                 } else if (req.op == .hash) {
                     self.digest = result.sha256;
                 } else {
@@ -246,12 +247,13 @@ pub fn collect(self: *Worker, m: *Model) void {
 }
 
 pub fn submit(self: *Worker, m: *Model, refresh: bool, action: ?Model.Action) !void {
-    if (m.changed) {
+    const changed = m.changed;
+    if (changed) {
         self.generation +%= 1;
         m.changed = false;
     } else if (!refresh and action == null and self.pending == null) return;
     if (action != null and m.busy) return error.ChangePending;
-    if (self.pending == null or self.pending.?.action == null) {
+    if (self.pending == null or (self.pending.?.action == null and (changed or action != null))) {
         const next = try Job.create(self.gpa, m, self.generation, action);
         if (action != null) m.busy = true;
         if (self.pending) |old| old.destroy();

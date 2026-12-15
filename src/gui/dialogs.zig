@@ -192,8 +192,8 @@ fn editor(m: *Model, w: f32) void {
             ui.text(26, 277, w, 28, .body_medium, "The token stays in a separate local file.", c.on_surface_variant);
         },
         .custom => {
-            field(m, 0, "From · Unix seconds", 26, 72, w);
-            field(m, 1, "Through · Unix seconds", 26, 142, w);
+            field(m, 0, "From · local YYYY-MM-DD HH:MM:SS", 26, 72, w);
+            field(m, 1, "Through · local YYYY-MM-DD HH:MM:SS", 26, 142, w);
         },
         .quota => quotaFields(m, w),
         .settings => @import("settings.zig").editor(m, w),
@@ -233,8 +233,8 @@ fn submit(m: *Model) !void {
             return;
         },
         .custom => {
-            const from = try integer(u64, m, 0);
-            const to = try integer(u64, m, 1);
+            const from = try @import("local.zig").parse(m.input(0));
+            const to = try @import("local.zig").parse(m.input(1));
             if (from > to or to > 253402300799 or to == 0) return error.InvalidRange;
             m.window = 9;
             m.range_start = from;

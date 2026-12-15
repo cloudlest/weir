@@ -40,32 +40,33 @@ fn setting(m: *Model, x: f32, y: f32, w: f32, label: []const u8, comptime key: [
 fn appearance(m: *Model, w: f32) void {
     const c = ui.colors();
     const p = &m.preferences;
-    block(0, 0, w, 507, "Desktop");
+    block(0, 0, w, 559, "Desktop");
     _ = switchRow(@src(), 0, 55, w, "Dark theme", &p.dark, false);
     _ = switchRow(@src(), 0, 107, w, "Expanded navigation", &p.drawer, false);
     _ = switchRow(@src(), 0, 159, w, "Minimize to tray", &p.tray, false);
-    ui.stroke(22, 217, w - 44);
-    ui.text(22, 234, w - 240, 48, .body_large, "Speed units", c.on_surface);
+    _ = switchRow(@src(), 0, 211, w, "Open Weir at sign-in", &p.startup, false);
+    ui.stroke(22, 269, w - 44);
+    ui.text(22, 286, w - 240, 48, .body_large, "Speed units", c.on_surface);
     var units: usize = @intFromBool(!p.bits);
-    if (ui.segment(@src(), &.{ "Bits/s", "Bytes/s" }, &units, tagged(w - 218, 234, 196, 48, "units"))) p.bits = units == 0;
-    ui.text(22, 297, w - 242, 56, .body_large, "Contrast", c.on_surface);
-    _ = ui.choose(@src(), &.{ "Standard", "Medium", "High" }, &p.contrast, tagged(w - 218, 297, 196, 56, "contrast"));
-    ui.text(22, 367, w - 242, 56, .body_large, "Graph colors", c.on_surface);
-    _ = ui.choose(@src(), &.{ "Use theme", "Blue / amber", "Mint / rose" }, &p.palette, tagged(w - 218, 367, 196, 56, "palette"));
-    ui.text(22, 440, w - 226, 48, .body_large, "Theme seed", c.on_surface);
-    ui.fill(w - 203, 453, 22, 22, 11, p.seed);
+    if (ui.segment(@src(), &.{ "Bits/s", "Bytes/s" }, &units, tagged(w - 218, 286, 196, 48, "units"))) p.bits = units == 0;
+    ui.text(22, 349, w - 242, 56, .body_large, "Contrast", c.on_surface);
+    _ = ui.choose(@src(), &.{ "Standard", "Medium", "High" }, &p.contrast, tagged(w - 218, 349, 196, 56, "contrast"));
+    ui.text(22, 419, w - 242, 56, .body_large, "Graph colors", c.on_surface);
+    _ = ui.choose(@src(), &.{ "Use theme", "Blue / amber", "Mint / rose" }, &p.palette, tagged(w - 218, 419, 196, 56, "palette"));
+    ui.text(22, 492, w - 226, 48, .body_large, "Theme seed", c.on_surface);
+    ui.fill(w - 203, 505, 22, 22, 11, p.seed);
     const seed = fmt("#{X:0>6}", .{p.seed});
-    if (ui.action(@src(), seed, .tonal, false, tagged(w - 163, 440, 141, 48, "edit-color"))) m.open(.palette, seed);
+    if (ui.action(@src(), seed, .tonal, false, tagged(w - 163, 492, 141, 48, "edit-color"))) m.open(.palette, seed);
 }
 
 fn general(m: *Model, w: f32) void {
     const split = w > 958;
     const size = if (split) (w - 16) / 2 else w;
     const x = if (split) size + 16 else 0;
-    const y: f32 = if (split) 0 else 524;
+    const y: f32 = if (split) 0 else 575;
     const c = ui.colors();
     appearance(m, size);
-    block(x, y, size, 507, "Privacy and history");
+    block(x, y, size, 559, "Privacy and history");
     const settings = m.data.response.settings orelse {
         ui.text(x + 22, y + 62, size - 44, 42, .body_large, "Connect to a host to edit history settings.", c.on_surface_variant);
         return;
@@ -88,7 +89,8 @@ fn general(m: *Model, w: f32) void {
     if (ui.action(@src(), "Clear history", .outlined, locked, tagged(x + 22, y + 435, 164, 48, "clear-history"))) m.open(.clear, "");
     const info = if (settings.incognito) "Logging paused" else "Stored locally";
     ui.text(x + 207, y + 435, size - 216, 48, .body_medium, info, c.on_surface_variant);
-    const foot = y + 525;
+    ui.text(x + 22, y + 496, size - 44, 32, .body_small, "Clearing history preserves quotas and firewall rules.", c.on_surface_variant);
+    const foot = y + 575;
     const status = m.status();
     const info_text = fmt("{s}   ·   {s}   ·   {d} lost events   ·   City database {s}   ·   ASN database {s}", .{
         m.active_host.slice(), @tagName(status.backend), status.dropped_events, if (status.geo_loaded) "loaded" else "off", if (status.asn_loaded) "loaded" else "off",
@@ -262,7 +264,8 @@ pub fn draw(m: *Model, w: f32, h: f32) void {
     defer scroll.deinit();
     const width = w - 12;
     const contents: f32 = switch (m.settings_tab) {
-        0, 1 => if (width > 958) 568 else 1090,
+        0 => if (width > 958) 620 else 1190,
+        1 => if (width > 958) 568 else 1090,
         2 => 352 + f(m.data.hosts.len) * 84,
         3 => if (width < 860) 1058 else 592,
         else => unreachable,

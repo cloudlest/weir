@@ -3,6 +3,8 @@ const dvui = @import("dvui");
 const core = @import("core");
 const net = @import("transport");
 const Model = @import("model.zig");
+const local = @import("local.zig");
+const Notifications = @import("notifications.zig");
 const Worker = @import("worker.zig");
 const Window = @import("window.zig");
 const shell = @import("shell.zig");
@@ -32,6 +34,7 @@ pub const std_options: std.Options = .{ .logFn = dvui.App.logFn };
 var model: Model = .{};
 var worker: Worker = undefined;
 var desktop: Window = undefined;
+var notifications: ?Notifications = null;
 var config_path: []const u8 = undefined;
 var capture = false;
 var snapshot_path: ?[]const u8 = null;
@@ -47,6 +50,7 @@ fn readPreferences(io: std.Io, a: mem.Allocator) !Model.Preferences {
 }
 
 fn init(win: *dvui.Window) !void {
+    local.init();
     try net.init();
     errdefer net.deinit();
     const process = dvui.App.main_init.?;
@@ -78,11 +82,17 @@ fn init(win: *dvui.Window) !void {
     errdefer desktop.deinit();
     worker = .{ .client = client, .gpa = process.gpa, .window = win };
     try worker.start();
+    errdefer worker.stop();
+    if (snapshot_path == null) {
+        notifications = .{ .client = client, .gpa = process.gpa, .window = win, .host = model.active_host };
+        try notifications.?.start();
+    }
 }
 
 fn deinit(_: *dvui.Window) void {
     defer net.deinit();
     defer desktop.deinit();
+    if (notifications) |*listener| listener.stop();
     worker.stop();
     const process = dvui.App.main_init.?;
     const bytes = core.api.encode(process.arena.allocator(), model.preferences) catch return;
@@ -152,7 +162,14 @@ fn frame() !dvui.App.Result {
     var shot = if (capture) dvui.Picture.start(win.rect_pixels) else null;
     if (capture and shot == null) model.note("Unable to capture the window");
     capture = false;
+    const startup = model.preferences.startup;
     const result = shell.draw(&model, state);
+    if (startup != model.preferences.startup) {
+        local.startup(ui.arena(), dvui.App.main_init.?, model.preferences.startup) catch |err| {
+            model.preferences.startup = startup;
+            model.note(@errorName(err));
+        };
+    }
     if (shot) |*picture| {
         finishSnapshot(picture) catch |err| {
             if (snapshot_path != null) return err;
@@ -169,6 +186,7 @@ fn frame() !dvui.App.Result {
         model.note(@errorName(err));
         break :blk null;
     };
-    worker.submit(&model, tick, remote) catch |err| model.note(@errorName(err));
+    const signal = if (notifications) |*listener| listener.update(model.active_host) else false;
+    worker.submit(&model, tick or signal, remote) catch |err| model.note(@errorName(err));
     return desktop.finish(win, result, &model);
 }

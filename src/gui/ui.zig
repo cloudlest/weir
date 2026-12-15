@@ -51,14 +51,11 @@ pub fn speed(bytes: u64, bits: bool) []const u8 {
 }
 
 pub fn time(timestamp: u64) []const u8 {
-    return fmt("{d:0>2}:{d:0>2}:{d:0>2}", .{ timestamp / 3600 % 24, timestamp / 60 % 60, timestamp % 60 });
+    return @import("local.zig").format(arena(), timestamp, .clock);
 }
 
 pub fn date(timestamp: u64) []const u8 {
-    const secs: std.time.epoch.EpochSeconds = .{ .secs = timestamp };
-    const day = secs.getEpochDay().calculateYearDay();
-    const month = day.calculateMonthDay();
-    return fmt("{d}-{d:0>2}-{d:0>2}", .{ day.year, month.month.numeric(), month.day_index + 1 });
+    return @import("local.zig").format(arena(), timestamp, .date);
 }
 
 pub fn at(x: f32, y: f32, w: f32, h: f32) dvui.Options {

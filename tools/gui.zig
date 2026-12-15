@@ -46,6 +46,8 @@ pub fn add(b: *Build, core: *Module, transport: *Module, tests: *Build.Step) voi
     render.setEnvironmentVariable("SDL_RENDER_DRIVER", "opengl");
     render.setEnvironmentVariable("LIBGL_ALWAYS_SOFTWARE", "1");
     render.setEnvironmentVariable("EGL_LOG_LEVEL", "fatal");
+    render.setEnvironmentVariable("TZ", "UTC");
+    render.setEnvironmentVariable("LC_TIME", "C");
     render.setEnvironmentVariable("DVUI_SNAPSHOT_WRITE", "1");
     b.step("snapshots", "Render Weir PNGs under snapshots/images").dependOn(&render.step);
 }
@@ -62,6 +64,8 @@ const Modules = struct {
             .optimize = self.core.optimize,
             .link_libc = true,
         });
+        module.addCSourceFile(.{ .file = b.path("src/gui/desktop.c") });
+        if (self.core.resolved_target.?.result.os.tag == .windows) module.linkSystemLibrary("advapi32", .{});
         module.addImport("dvui", dvui);
         module.addImport("md3", md3);
         module.addImport("core", self.core);

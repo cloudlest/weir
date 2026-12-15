@@ -1,0 +1,124 @@
+const std = @import("std");
+const dvui = @import("dvui");
+const net = @import("transport");
+const core = @import("core");
+const Model = @import("model.zig");
+const api = core.api;
+const Notifications = @This();
+const Allocator = std.mem.Allocator;
+
+extern fn weir_toast([*:0]const u8, [*:0]const u8) c_int;
+
+client: net.profiles.Client,
+gpa: Allocator,
+window: *dvui.Window,
+thread: ?std.Thread = null,
+lock: std.Io.Mutex = .init,
+host: Model.Text,
+stopping: std.atomic.Value(bool) = .init(false),
+refresh: std.atomic.Value(bool) = .init(false),
+last_notice: u64 = 0,
+
+pub fn start(self: *Notifications) !void {
+    self.thread = try std.Thread.spawn(.{}, run, .{self});
+}
+
+pub fn stop(self: *Notifications) void {
+    self.stopping.store(true, .release);
+    if (self.thread) |thread| thread.join();
+}
+
+pub fn update(self: *Notifications, host: Model.Text) bool {
+    self.lock.lockUncancelable(self.client.io);
+    defer self.lock.unlock(self.client.io);
+    if (!std.mem.eql(u8, self.host.slice(), host.slice())) self.host = host;
+    return self.refresh.swap(false, .acq_rel);
+}
+
+fn current(self: *Notifications) Model.Text {
+    self.lock.lockUncancelable(self.client.io);
+    defer self.lock.unlock(self.client.io);
+    return self.host;
+}
+
+fn run(self: *Notifications) void {
+    while (!self.stopping.load(.acquire)) {
+        self.subscribe(self.current()) catch {
+            for (0..10) |_| {
+                if (self.stopping.load(.acquire)) return;
+                net.sleep(100);
+            }
+        };
+    }
+}
+
+fn subscribe(self: *Notifications, host: Model.Text) !void {
+    var arena = std.heap.ArenaAllocator.init(self.gpa);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const target = try self.client.target(a, host.slice());
+    var connection = try target.connect();
+    defer connection.close();
+    const request = api.Request{ .op = .watch, .query = .{ .events_only = true, .max = 64 } };
+    try connection.send(.request, 1, try api.encode(a, request));
+    while (!self.stopping.load(.acquire)) {
+        _ = arena.reset(.retain_capacity);
+        const response = try connection.response(a, .watch);
+        if (!std.mem.eql(u8, host.slice(), self.current().slice())) return;
+        if (!response.ok) return error.SubscriptionFailed;
+        const status = response.status orelse continue;
+        const alerts = response.alerts orelse continue;
+        if (alerts.len == 0) continue;
+        self.refresh.store(true, .release);
+        dvui.refresh(self.window, @src(), null);
+        const selected = choose(status, alerts) orelse continue;
+        const now = net.millis();
+        if (selected.kind != .ask and now -| self.last_notice < 3000) continue;
+        self.last_notice = now;
+        show(a, host.slice(), selected) catch continue;
+    }
+}
+
+fn choose(status: api.Status, alerts: []const api.Alert) ?api.Alert {
+    if (!status.notifications or status.snoozed) return null;
+    var result: ?api.Alert = null;
+    for (alerts) |alert| {
+        if (alert.read) continue;
+        if (alert.kind == .ask) return alert;
+        if (result == null or @backingInt(alert.severity) >= @backingInt(result.?.severity)) result = alert;
+    }
+    return result;
+}
+
+fn escape(a: Allocator, value: []const u8) ![:0]u8 {
+    var out: std.ArrayList(u8) = .empty;
+    for (value) |c| switch (c) {
+        '&' => try out.appendSlice(a, "&amp;"),
+        '<' => try out.appendSlice(a, "&lt;"),
+        '>' => try out.appendSlice(a, "&gt;"),
+        else => try out.append(a, if (std.ascii.isControl(c)) ' ' else c),
+    };
+    return out.toOwnedSliceSentinel(a, 0);
+}
+
+fn show(a: Allocator, host: []const u8, event: api.Alert) !void {
+    const heading = try a.print("Weir · {s}", .{host});
+    const title = try escape(a, heading);
+    const prefix = std.fs.path.basename(event.app);
+    const body = core.tracking.Text(768).init(try a.print("{s}{s}{s}", .{ prefix, if (prefix.len > 0) " · " else "", event.message }));
+    const safe = try escape(a, body.slice());
+    if (weir_toast(title.ptr, safe.ptr) != 0) return error.NotificationFailed;
+}
+
+test "notification selection respects snooze and prioritizes approval over other alerts" {
+    const rows = [_]api.Alert{
+        .{ .time = 0, .kind = .policy, .severity = .critical, .message = "Policy" },
+        .{ .time = 0, .kind = .ask, .message = "Approve" },
+    };
+    try std.testing.expect(choose(.{ .notifications = false }, &rows) == null);
+    try std.testing.expect(choose(.{ .snoozed = true }, &rows) == null);
+    try std.testing.expectEqual(api.Kind.ask, choose(.{}, &rows).?.kind);
+    const value = try escape(std.testing.allocator, "a<&>\n");
+    defer std.testing.allocator.free(value);
+    try std.testing.expectEqualStrings("a&lt;&amp;&gt; ", value);
+}
