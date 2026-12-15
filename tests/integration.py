@@ -119,7 +119,8 @@ RemoteAllow=127.0.0.1
     finally:
         proc.terminate()
         assert proc.wait(timeout=10) == 0
-    with sqlite3.connect(root / 'weir.db') as db:
+    assert not (root / 'weir.db').exists()
+    with sqlite3.connect(root / 'replay.db') as db:
         assert db.execute('pragma integrity_check').fetchone() == ('ok',)
         assert db.execute('pragma journal_mode').fetchone() == ('wal',)
         totals = db.execute('SELECT sum(down),sum(up) FROM traffic GROUP BY resolution').fetchall()

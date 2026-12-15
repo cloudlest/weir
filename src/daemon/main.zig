@@ -3,6 +3,7 @@ const core = @import("core");
 const net = @import("transport");
 const Store = @import("store.zig");
 const Config = @import("config.zig");
+const Probe = @import("probe.zig");
 const Engine = @import("engine.zig");
 const Replay = @import("replay.zig");
 const api = core.api;
@@ -56,7 +57,8 @@ fn run(context: *Context) !void {
     const cwd = Dir.cwd();
     try cwd.createDirPath(io, options.data_dir);
     try cwd.createDirPath(io, options.run_dir);
-    const path = try a.printSentinel("{s}/weir.db", .{options.data_dir}, 0);
+    const db_name = if (options.replay) "replay.db" else "weir.db";
+    const path = try a.printSentinel("{s}/{s}", .{ options.data_dir, db_name }, 0);
     const map_path = try a.printSentinel("{s}/telemetry.shm", .{options.run_dir}, 0);
     const sock_path = try a.printSentinel("{s}/control.sock", .{options.run_dir}, 0);
     const mapping = try net.Mapping(true).open(map_path);
@@ -78,7 +80,14 @@ fn run(context: *Context) !void {
         },
         .replay = .{ .control_port = options.port },
     };
-    if (!options.replay) return error.ProbeUnavailable;
+    if (!options.replay) {
+        const live = try Probe.open(context.init, options, try store.load(a), net.now());
+        server.probe = live;
+        server.engine.backend = live.backend;
+        server.engine.geo_loaded = live.geo.city != null;
+        server.engine.asn_loaded = live.geo.asn != null;
+    }
+    defer if (server.probe) |p| p.close();
     if (options.remote) server.key = try net.profiles.readKey(io, options.key_file);
     if (options.seed > 0) {
         const start = net.now() -| options.seed;
@@ -94,6 +103,7 @@ fn run(context: *Context) !void {
     var ticks: u64 = 0;
     while (service_stop() == 0) {
         const time = net.now();
+        if (server.probe) |p| try p.poll(time, last != time);
         if (last != time) {
             try server.tick(time, true);
             last = time;
@@ -116,6 +126,7 @@ const Server = struct {
     config: Config,
     engine: Engine,
     replay: Replay,
+    probe: ?*Probe = null,
     key: net.Key = @splat(0),
     lock: std.Io.Mutex = .init,
     changed: std.Io.Condition = .init,
@@ -199,9 +210,14 @@ const Server = struct {
         const time = net.now();
         const store = self.engine.store;
         if (request.op != .apply) return self.engine.read(a, request, time, access);
+        const previous = if (self.probe != null) (try store.load(a)).settings else api.Settings{};
         const replacement = try store.stage(a, request, time, access);
         errdefer store.db.rollback();
-        try store.db.exec("COMMIT");
+        if (self.probe) |p| try p.replace(a, replacement, time);
+        store.db.exec("COMMIT") catch |err| {
+            if (self.probe) |p| try p.rollback(previous);
+            return err;
+        };
         self.notify();
         return .{ .op = .apply, .revision = replacement.revision };
     }
@@ -276,10 +292,19 @@ const Server = struct {
         const a = arena.allocator();
         self.lock.lockUncancelable(self.io);
         defer self.lock.unlock(self.io);
-        const before = try self.engine.store.load(a);
-        var rows = core.sample.generate(time);
-        try self.replay.collect(before, time, &rows);
-        const result = try self.engine.ingest(a, time, &rows, false);
+        defer if (self.probe) |p| p.reset();
+        const result = if (self.probe) |p| blk: {
+            self.engine.dropped = p.lost +| p.discarded;
+            const rows = try p.finish(a);
+            const result = try self.engine.ingest(a, time, rows, false);
+            if (result.changed) try p.replace(a, result.config, time);
+            break :blk result;
+        } else blk: {
+            const before = try self.engine.store.load(a);
+            var rows = core.sample.generate(time);
+            try self.replay.collect(before, time, &rows);
+            break :blk try self.engine.ingest(a, time, &rows, false);
+        };
         if (live) for (result.alerts) |entry| self.log(entry);
         self.notify();
     }
@@ -290,4 +315,5 @@ test {
     _ = Config;
     _ = Engine;
     _ = Replay;
+    _ = Probe;
 }
