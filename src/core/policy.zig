@@ -111,13 +111,16 @@ pub const Bucket = struct {
 
     pub fn consume(self: *Bucket, bytes: u64, now_ns: u64) bool {
         if (self.bytes_per_second == 0) return true;
+
         const ns = std.time.ns_per_s;
         const elapsed = now_ns -| self.last_ns;
         const credit = @as(u128, elapsed) * self.bytes_per_second + self.remainder;
         self.last_ns = @max(now_ns, self.last_ns);
+
         const replenished = self.tokens + credit / ns;
         self.tokens = @intCast(@min(self.capacity, replenished));
         self.remainder = if (self.tokens == self.capacity) 0 else @intCast(credit % ns);
+
         if (bytes > self.tokens) return false;
         self.tokens -= bytes;
         return true;
@@ -163,6 +166,7 @@ pub const Quota = struct {
             .monthly => 30 * day,
             .custom => @max(1, self.seconds),
         };
+
         if (self.rolling) return now -| (interval - 1);
         if (self.cycle == .weekly) return now -| ((now % interval + 3 * day) % interval);
         if (self.cycle != .monthly) return now - now % interval;
@@ -178,13 +182,16 @@ pub const Guard = struct {
     cap: u64 = 0,
 
     pub fn restrict(self: *Guard, bytes_per_second: u64) void {
-        if (self.cap == 0 or (bytes_per_second != 0 and bytes_per_second < self.cap)) self.cap = bytes_per_second;
+        if (self.cap == 0 or (bytes_per_second != 0 and bytes_per_second < self.cap)) {
+            self.cap = bytes_per_second;
+        }
     }
 
     pub fn include(self: *Guard, quota: Quota, inbound: bool) !void {
         if (quota.stage != .reached) return;
         if (quota.direction == .out and inbound) return;
         if (quota.direction == .in and !inbound) return;
+
         switch (quota.action) {
             .alert => {},
             .cutoff => self.cutoff = true,
@@ -199,6 +206,7 @@ const equal = std.testing.expectEqual;
 test "lockdown preserves local management and both halves of the same connection" {
     const firewall: Firewall = .{ .mode = .lockdown, .management = .{ .control = 7099, .extra = &.{2222} } };
     var packet: Firewall.Packet = .{ .inbound = true, .local_port = 22, .tcp = true, .lan = false, .cutoff = true };
+
     for ([_]u16{ 22, 7099, 2222 }) |port| {
         packet.local_port = port;
         packet.inbound = true;
@@ -206,8 +214,10 @@ test "lockdown preserves local management and both halves of the same connection
         packet.inbound = false;
         try equal(Verdict.allow, firewall.decide(packet, null));
     }
+
     packet.tcp = false;
     try equal(Verdict.block, firewall.decide(packet, null));
+
     packet.local_port = 49000;
     packet.tcp = true;
     try equal(Verdict.block, firewall.decide(packet, .{ .app = "ssh", .outbound = true }));
@@ -217,12 +227,15 @@ test "ask is directional and privacy settings do not authorize a process" {
     var firewall: Firewall = .{ .mode = .ask };
     var packet: Firewall.Packet = .{ .inbound = false, .local_port = 0, .tcp = false, .lan = false };
     const rule: Rule = .{ .app = "browser", .inbound = false, .private = true };
+
     try equal(Verdict.prompt, firewall.decide(packet, rule));
     packet.inbound = true;
     try equal(Verdict.block, firewall.decide(packet, rule));
+
     packet.cutoff = true;
     firewall.enabled = false;
     try equal(Verdict.block, firewall.decide(packet, rule));
+
     packet.lan = true;
     try equal(Verdict.allow, firewall.decide(packet, rule));
 }
@@ -243,10 +256,13 @@ test "windows include the current second and respect leap February and Monday" {
     var q: Quota = .{ .bytes = 1000 };
     try equal(1706745600, q.start(1709251199));
     try equal(1709251200, q.start(1709251200));
+
     q.cycle = .weekly;
     try equal(1708905600, q.start(1709251200));
+
     q.rolling = true;
     try equal(1, q.start(604800));
+
     q.cycle = .custom;
     try std.testing.expectError(error.InvalidWindow, q.validate());
 }
@@ -256,13 +272,16 @@ test "thresholds avoid overflow and independent restrictions only tighten a cap"
     try equal(Stage.normal, q.evaluate(0));
     try equal(Stage.warning, q.evaluate(q.bytes / 10 * 7));
     try equal(Stage.urgent, q.evaluate(q.bytes - 1));
+
     q.stage = q.evaluate(q.bytes);
     var guard: Guard = .{};
     try guard.include(q, true);
     try equal(0, guard.cap);
+
     try guard.include(q, false);
     guard.restrict(try rate(5));
     try equal(125000, guard.cap);
+
     q.action = .cutoff;
     try guard.include(q, false);
     try expect(guard.cutoff);
