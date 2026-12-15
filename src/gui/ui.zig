@@ -62,6 +62,10 @@ pub fn at(x: f32, y: f32, w: f32, h: f32) dvui.Options {
     return .{ .rect = .{ .x = x, .y = y, .w = @max(1, w), .h = @max(1, h) } };
 }
 
+pub fn pageScroll(src: Source, opts: dvui.Options) *dvui.ScrollAreaWidget {
+    return dvui.scrollArea(src, .{}, opts.override(.{ .background = false }));
+}
+
 pub fn rect(x: f32, y: f32, w: f32, h: f32) dvui.RectScale {
     return dvui.parentGet().screenRectScale(.{ .x = x, .y = y, .w = @max(0, w), .h = @max(0, h) });
 }

@@ -369,10 +369,10 @@ pub fn draw(m: *Model, w: f32, h: f32) void {
         return;
     }
 
-    const scroll = dvui.scrollArea(@src(), .{}, at(0, 62, w, h - 62).override(.{ .id_extra = m.settings_tab }));
+    const scroll = ui.pageScroll(@src(), at(0, 62, w, h - 62).override(.{ .id_extra = m.settings_tab }));
     defer scroll.deinit();
 
-    const width = w - 12;
+    const width = scroll.si.viewport.w;
     const contents: f32 = switch (m.settings_tab) {
         0 => if (width > 958) 620 else 1190,
         1 => if (width > 958) 568 else 1090,
