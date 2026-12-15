@@ -158,12 +158,13 @@ pub fn draw(m: *Model, w: f32, h: f32) void {
         return;
     }
 
-    const scroll = dvui.scrollArea(@src(), .{}, at(0, top + 6, w, height - 12));
+    const scroll = ui.pageScroll(@src(), at(0, top + 6, w, height - 12));
     defer scroll.deinit();
 
     const row_height: f32 = if (narrow) 80 else 88;
-    const list = dvui.box(@src(), .{}, .{ .min_size_content = .{ .w = w - 12, .h = ui.f(alerts.len) * row_height } });
+    const width = scroll.si.viewport.w;
+    const list = dvui.box(@src(), .{}, .{ .min_size_content = .{ .w = width, .h = ui.f(alerts.len) * row_height } });
     defer list.deinit();
 
-    for (alerts, 0..) |alert, i| row(m, alert, i, w - 12, row_height);
+    for (alerts, 0..) |alert, i| row(m, alert, i, width, row_height);
 }

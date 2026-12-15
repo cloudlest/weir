@@ -113,4 +113,26 @@ test "compact desktop" {
 
     model.data.response.pending = &.{fixture.prompt};
     try capture(&t, @src(), "compact-ask");
+
+    model = .{ .data = try fixture.data(arena.allocator()), .page = 2, .preferences = .{ .dark = true } };
+    model.data.response.quotas = &.{};
+    model.data.response.limits = &.{};
+    try capture(&t, @src(), "compact-limits-empty");
+
+    model.data.response.quotas = &.{
+        .{ .id = 1, .bytes = 500_000_000_000, .used = 500_000_000_000, .stage = .reached, .action = .cutoff },
+        .{
+            .id = 2,
+            .app = "/usr/bin/syncthing",
+            .cycle = .custom,
+            .seconds = 2_592_000,
+            .direction = .both,
+            .bytes = 999_000_000_000,
+            .used = 950_000_000_000,
+            .stage = .urgent,
+            .action = .throttle,
+            .fallback_mbps = 125.5,
+        },
+    };
+    try capture(&t, @src(), "compact-limits-thresholds");
 }
