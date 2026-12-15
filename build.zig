@@ -9,7 +9,9 @@ pub fn build(b: *std.Build) void {
         .optimize = optimize,
     });
     const tests = b.step("test", "Run synthetic, daemon, client and headless interaction tests");
-    const unit = b.addRunArtifact(b.addTest(.{ .root_module = core }));
+    const unit_compile = b.addTest(.{ .root_module = core });
+    fastCompile(target, unit_compile);
+    const unit = b.addRunArtifact(unit_compile);
     tests.dependOn(&unit.step);
     b.step("test-core", "Run the portable policy and telemetry tests").dependOn(&unit.step);
 
@@ -48,7 +50,8 @@ pub fn build(b: *std.Build) void {
     const terminal = b.addExecutable(.{ .name = "weir", .root_module = cli });
     b.installArtifact(terminal);
     b.step("cli", "Build the command line client").dependOn(&b.addInstallArtifact(terminal, .{}).step);
-    tests.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = cli })).step);
+    const cli_tests = b.addTest(.{ .root_module = cli });
+    tests.dependOn(&b.addRunArtifact(cli_tests).step);
 
     const sqlite = b.dependencyLazy("sqlite", .{}) catch return;
     const database = b.createModule(.{
@@ -95,4 +98,14 @@ pub fn build(b: *std.Build) void {
     b.step("daemon", "Build the service").dependOn(&b.addInstallArtifact(service, .{}).step);
     const daemon_tests = b.addTest(.{ .root_module = daemon });
     tests.dependOn(&b.addRunArtifact(daemon_tests).step);
+    for ([_]*std.Build.Step.Compile{ transport_tests, terminal, cli_tests, service, daemon_tests }) |compile| {
+        fastCompile(target, compile);
+    }
+}
+
+fn fastCompile(target: std.Build.ResolvedTarget, compile: *std.Build.Step.Compile) void {
+    if (target.result.cpu.arch == .x86_64 and target.result.os.tag == .linux) {
+        compile.use_llvm = false;
+        compile.incremental = true;
+    }
 }

@@ -50,6 +50,13 @@ pub fn add(b: *Build, core: *Module, transport: *Module, tests: *Build.Step) voi
     render.setEnvironmentVariable("LC_TIME", "C");
     render.setEnvironmentVariable("DVUI_SNAPSHOT_WRITE", "1");
     b.step("snapshots", "Render Weir PNGs under snapshots/images").dependOn(&render.step);
+
+    if (target.result.cpu.arch == .x86_64 and target.result.os.tag == .linux) {
+        for ([_]*Build.Step.Compile{ app, unit, snapshots }) |compile| {
+            compile.use_llvm = false;
+            compile.incremental = true;
+        }
+    }
 }
 
 const Modules = struct {
