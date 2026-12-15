@@ -42,6 +42,7 @@ fn itemHeight(item: md3.MenuItem) f32 {
 fn menuRect(items: []const md3.MenuItem, config: md3.Menu) dvui.Rect {
     const anchor = dvui.windowRectScale().rectFromPhysical(config.anchor);
     const screen = dvui.windowRect();
+
     var width = config.min_width;
     var height: f32 = 12;
     for (items) |item| {
@@ -53,6 +54,7 @@ fn menuRect(items: []const md3.MenuItem, config: md3.Menu) dvui.Rect {
         }
         height += itemHeight(item);
     }
+
     const gap: f32 = 4;
     const below = anchor.y + anchor.h + gap;
     const flip = below + height > screen.h - 8 and anchor.y - gap > screen.h - below;
@@ -73,18 +75,22 @@ fn drawMenuRow(rs: dvui.RectScale, item: md3.MenuItem, selected: bool, state: de
     const width = rs.r.w / rs.s;
     const pill = rs.rectToRectScale(.{ .x = 6, .y = 1, .w = @max(0, width - 12), .h = h - 2 });
     const ink = if (selected) c.on_secondary_container else c.on_surface;
+
     if (selected) design.fill(pill, 8, color(c.secondary_container));
     if (state.opacity > 0) design.fill(pill, 8, color(ink).opacity(state.opacity));
     if (state.focused) {
         const inner = dvui.RectScale{ .r = pill.r.insetAll(1.5 * rs.s), .s = rs.s };
         design.outline(inner, 8, 2, color(c.primary));
     }
+
     const previous = if (item.disabled) dvui.alpha(design.layer.disabled_content) else null;
     defer if (previous) |alpha| dvui.alphaSet(alpha);
+
     if (item.icon) |glyph| {
         const icon_rect = rs.rectToRectScale(.{ .x = 16, .y = (h - 18) / 2, .w = 18, .h = 18 });
         design.icon(icon_rect, glyph, color(if (selected) ink else c.on_surface_variant));
     }
+
     const x: f32 = if (item.icon == null) 18 else 44;
     const right_inset: f32 = if (selected) 36 else 18;
     const title_w = @max(0, width - x - right_inset);
@@ -95,6 +101,7 @@ fn drawMenuRow(rs: dvui.RectScale, item: md3.MenuItem, selected: bool, state: de
     } else {
         design.label(rs.rectToRectScale(.{ .x = x, .y = 0, .w = title_w, .h = h }), .label_large, item.label, ink, false);
     }
+
     if (selected) {
         const check_rect = rs.rectToRectScale(.{ .x = width - 30, .y = (h - 14) / 2, .w = 14, .h = 14 });
         design.icon(check_rect, .{ .name = "Selected", .tvg = icons.check }, color(ink));
@@ -103,6 +110,7 @@ fn drawMenuRow(rs: dvui.RectScale, item: md3.MenuItem, selected: bool, state: de
 
 pub fn popupMenu(src: Source, items: []const md3.MenuItem, config: md3.Menu, opts: dvui.Options) md3.Menu.Result {
     if (items.len == 0) return .dismiss;
+
     const bounds = menuRect(items, config);
     const parent = dvui.subwindowCurrentId();
     var window: dvui.FloatingWidget = undefined;
@@ -113,6 +121,7 @@ pub fn popupMenu(src: Source, items: []const md3.MenuItem, config: md3.Menu, opt
         if (result != .none) dvui.focusSubwindow(parent, null);
         window.deinit();
     }
+
     const wd = window.data();
     if (dvui.currentWindow().subwindows.current()) |current| current.modal = true;
     if (dvui.firstFrame(wd.id)) dvui.focusSubwindow(wd.id, null);
@@ -142,13 +151,19 @@ pub fn popupMenu(src: Source, items: []const md3.MenuItem, config: md3.Menu, opt
 
     const scroll = dvui.scrollArea(@src(), .{ .vertical_bar = .hide }, .{ .expand = .both, .background = false });
     defer scroll.deinit();
+
     _ = dvui.spacer(@src(), .{ .min_size_content = .{ .h = 6 } });
     var focus = config.focus_first and dvui.firstFrame(wd.id);
     for (items, 0..) |item, i| {
         const selected = config.selected == i;
         const row_opts = dvui.Options{ .id_extra = i, .tag = item.tag, .role = .menu_item, .expand = .horizontal };
-        var row = design.Control.init(@src(), .{ .size = .{ .h = itemHeight(item) }, .label = item.label, .disabled = item.disabled }, row_opts);
+        var row = design.Control.init(@src(), .{
+            .size = .{ .h = itemHeight(item) },
+            .label = item.label,
+            .disabled = item.disabled,
+        }, row_opts);
         defer row.deinit();
+
         if (focus and !item.disabled) {
             dvui.focusWidget(row.data.id, null, null);
             focus = false;
@@ -216,8 +231,7 @@ pub fn dropdown(src: Source, items: []const md3.MenuItem, selected: *usize, conf
         color(c.outline_variant).opacity(0.6)
     else
         color(c.outline_variant);
-    const thickness: f32 = if (active) 2 else 1;
-    design.outline(rs, radius, thickness, border_color);
+    design.outline(rs, radius, if (active) 2 else 1, border_color);
 
     if (input.state.opacity > 0) design.fill(rs, radius, color(c.on_surface).opacity(input.state.opacity));
     if (input.state.focused and !open.*) design.focusRing(rs, radius);
@@ -225,7 +239,7 @@ pub fn dropdown(src: Source, items: []const md3.MenuItem, selected: *usize, conf
     const alpha = if (disabled) dvui.alpha(design.layer.disabled_content) else null;
     defer if (alpha) |old| dvui.alphaSet(old);
 
-    var text_x: f32 = if (config.surface == .tonal) 14 else 14;
+    var text_x: f32 = 14;
     if (config.leading) |glyph| {
         const icon_rs = rs.rectToRectScale(.{ .x = 12, .y = (vh - 16) / 2, .w = 16, .h = 16 });
         design.icon(icon_rs, glyph, if (disabled) muted else color(c.on_surface_variant));
@@ -264,6 +278,7 @@ pub fn searchField(src: Source, buffer: []u8, config: Search, opts: dvui.Options
         .name = "Search field",
         .min_size_content = .{ .w = 180, .h = 48 },
     };
+
     var box: dvui.BoxWidget = undefined;
     box.init(src, .{}, defaults.override(options));
     defer box.deinit();
@@ -340,6 +355,7 @@ pub fn searchField(src: Source, buffer: []u8, config: Search, opts: dvui.Options
     const focused = entry.data().id == dvui.focusedWidgetId() and !config.disabled;
     const fill_color = if (config.disabled) color(c.on_surface).opacity(0.04) else color(c.surface_container_lowest);
     design.fill(pill_rs, radius, fill_color);
+
     const border_color = if (config.disabled)
         color(c.on_surface).opacity(design.layer.disabled_container)
     else if (focused)
@@ -356,7 +372,8 @@ pub fn searchField(src: Source, buffer: []u8, config: Search, opts: dvui.Options
         color(c.primary)
     else
         color(c.on_surface_variant);
-    design.icon(pill_rs.rectToRectScale(.{ .x = 14, .y = (vh - 16) / 2, .w = 16, .h = 16 }), .{ .name = "Search", .tvg = icons.magnifying_glass }, icon_ink);
+    const search_rs = pill_rs.rectToRectScale(.{ .x = 14, .y = (vh - 16) / 2, .w = 16, .h = 16 });
+    design.icon(search_rs, .{ .name = "Search", .tvg = icons.magnifying_glass }, icon_ink);
 
     if (entry.len == 0 and !cleared) {
         const placeholder_rs = pill_rs.rectToRectScale(.{ .x = lead_inset, .y = 0, .w = @max(0, width - lead_inset - 14), .h = vh });
@@ -377,6 +394,7 @@ fn moveTabFocus(wd: *dvui.WidgetData, items: []const md3.Destination, i: usize, 
         if (!dvui.eventMatchSimple(event, wd) or event.evt != .key) continue;
         const key = event.evt.key;
         if (key.action == .up) continue;
+
         const direction: usize = switch (key.code) {
             .left, .up, .end => items.len - 1,
             .right, .down, .home => 1,
@@ -391,6 +409,7 @@ fn moveTabFocus(wd: *dvui.WidgetData, items: []const md3.Destination, i: usize, 
             next = (next + direction) % items.len;
             if (!items[next].disabled) break;
         }
+
         event.handle(@src(), wd);
         const target = wd.parent.extendId(source, next);
         dvui.focusWidget(target, null, event.num);
@@ -402,6 +421,7 @@ fn moveTabFocus(wd: *dvui.WidgetData, items: []const md3.Destination, i: usize, 
 
 pub fn pillTabs(src: Source, items: []const md3.Destination, selected: *usize, disabled: bool, opts: dvui.Options) bool {
     if (items.len == 0) return false;
+
     const c = colors();
     const defaults = dvui.Options{
         .name = "Tabs",
@@ -438,13 +458,13 @@ pub fn pillTabs(src: Source, items: []const md3.Destination, selected: *usize, d
         const tab_src = @src();
         var tab = design.Control.init(tab_src, .{ .size = .{}, .label = item.label, .disabled = item_disabled }, tab_opts);
         defer tab.deinit();
+
         if (tab.state.clicked) selected.* = i;
         if (!item_disabled) {
             if (moveTabFocus(&tab.data, items, i, tab_src)) |next| selected.* = next;
         }
-        if (tab.data.accesskit_node()) |node| {
-            dvui.AccessKit.nodeSetSelected(node, selected.* == i);
-        }
+        if (tab.data.accesskit_node()) |node| dvui.AccessKit.nodeSetSelected(node, selected.* == i);
+
         const active = selected.* == i;
         const ink_hex = if (active) c.on_secondary_container else c.on_surface_variant;
         const ink = if (item_disabled) color(c.on_surface).opacity(design.layer.disabled_content) else color(ink_hex);
