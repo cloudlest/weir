@@ -6,15 +6,18 @@ pub fn library(b: *std.Build, target: std.Build.ResolvedTarget, dep: *std.Build.
         .optimize = .ReleaseSmall,
         .link_libc = true,
     });
+
     module.addIncludePath(dep.path("include"));
     module.addIncludePath(dep.path("library"));
     module.addCMacro("MBEDTLS_THREADING_C", "1");
+
     if (target.result.os.tag == .windows) {
         module.addIncludePath(b.path("src/transport"));
         module.addCMacro("MBEDTLS_THREADING_ALT", "1");
     } else {
         module.addCMacro("MBEDTLS_THREADING_PTHREAD", "1");
     }
+
     module.addCSourceFiles(.{ .root = dep.path("library"), .files = &sources });
     module.addCSourceFile(.{ .file = b.path("src/transport/tls.c") });
     return b.addLibrary(.{ .name = "weir-tls", .root_module = module });
