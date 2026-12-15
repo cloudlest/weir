@@ -309,4 +309,5 @@ test "protected management ports survive whole settings replacement even by an a
 test {
     _ = sqlite;
     _ = history;
+    _ = @import("engine.zig");
 }
