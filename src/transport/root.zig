@@ -38,9 +38,14 @@ extern fn weir_read(usize, c_int, [*]u8, c_uint) c_int;
 extern fn weir_write(usize, c_int, [*]const u8, c_uint) c_int;
 extern fn weir_close(usize, c_int) void;
 extern fn weir_remove_socket([*:0]const u8) void;
+extern fn weir_run_dir([*:0]const u8) c_int;
 
 pub fn init() !void {
     if (weir_tls_init() != 0) return error.CryptoUnavailable;
+}
+
+pub fn prepareRunDir(path: [:0]const u8) !void {
+    if (weir_run_dir(path.ptr) != 0) return error.ControlUnavailable;
 }
 
 pub fn parseKey(text: []const u8) !Key {

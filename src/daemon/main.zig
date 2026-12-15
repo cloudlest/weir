@@ -60,6 +60,8 @@ fn run(context: *Context) !void {
     const cwd = Dir.cwd();
     try cwd.createDirPath(io, options.data_dir);
     try cwd.createDirPath(io, options.run_dir);
+    const run_dir = try a.dupeSentinel(u8, options.run_dir, 0);
+    try net.prepareRunDir(run_dir);
     const db_name = if (options.replay) "replay.db" else "weir.db";
     const path = try a.printSentinel("{s}/{s}", .{ options.data_dir, db_name }, 0);
     const map_path = try a.printSentinel("{s}/telemetry.shm", .{options.run_dir}, 0);
