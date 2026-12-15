@@ -75,6 +75,7 @@ pub fn build(b: *std.Build) void {
     daemon.addImport("transport", transport);
     daemon.linkLibrary(storage);
     daemon.addCSourceFile(.{ .file = b.path("src/daemon/service.c") });
+    if (target.result.os.tag == .linux) @import("tools/probe.zig").linux(b, daemon);
     const service = b.addExecutable(.{ .name = "weir-daemon", .root_module = daemon });
     b.installArtifact(service);
     b.step("daemon", "Build the service").dependOn(&b.addInstallArtifact(service, .{}).step);

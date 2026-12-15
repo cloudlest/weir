@@ -18,3 +18,7 @@ Default to no comment. Explain only non-obvious constraints, ownership, numeric 
 ## Verification
 
 Before every commit run `zig fmt --check build.zig build.zig.zon src tools tests` and `zig build test`. Run `zig build snapshots` for visual changes and inspect every PNG for contrast, clipping, focus rings and state layers. Keep commits buildable, focused and titled with a Conventional Commit such as `feat(core): evaluate rolling budgets`.
+
+## Network probes
+
+Match executable identity with the image that owns a socket. Use the initiator for firewall direction and packet direction for rates. Treat traffic from unknown processes explicitly. Resolve policy keys before publication, switch all rules atomically and keep the previous generation for database rollback. Publish actual capability and loss counters. Keep packet payloads limited to ephemeral DNS and TLS attribution. Verify privileged enforcement in a disposable guest without a network adapter.
