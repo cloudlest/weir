@@ -1,0 +1,1 @@
+These are the City and ASN sample databases from [MaxMind DB](https://github.com/maxmind/MaxMind-DB/tree/a8e055abd49b91043f32f2494c39ebfbf0b54d08/test-data), used under the included MIT license. They only enter test binaries.
