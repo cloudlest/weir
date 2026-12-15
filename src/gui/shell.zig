@@ -1,0 +1,215 @@
+const std = @import("std");
+const md3 = @import("md3");
+const dvui = @import("dvui");
+const core = @import("core");
+const Model = @import("model.zig");
+const ui = @import("ui.zig");
+const graph = @import("graph.zig");
+const icons = ui.icons;
+const at = ui.at;
+const glyph = ui.glyph;
+const design = md3.design;
+
+pub const Frame = struct {
+    active: bool = true,
+    maximized: bool = true,
+    custom: bool = true,
+};
+
+const pages = [_]md3.Destination{
+    .{ .label = "Monitor", .tag = "Monitor", .icon = glyph("Monitor", icons.line_graph) },
+    .{ .label = "Protect", .tag = "Protect", .icon = glyph("Protect", icons.shield) },
+    .{ .label = "Limits", .tag = "Limits", .icon = glyph("Limits", icons.gauge) },
+    .{ .label = "Alerts", .tag = "Alerts", .icon = glyph("Alerts", icons.bell) },
+    .{ .label = "Settings", .tag = "Settings", .icon = glyph("Settings", icons.cog) },
+};
+const tabs = [_]md3.Destination{
+    .{ .label = "Graph", .tag = "Graph" },
+    .{ .label = "Usage", .tag = "Usage" },
+    .{ .label = "Geo map", .tag = "Geo map" },
+};
+
+fn title(m: *Model, state: Frame) md3.TitleBar.Result {
+    const c = ui.colors();
+    const bar = md3.titleBarBegin(@src(), "Weir", .{
+        .show_title = false,
+        .active = state.active,
+        .maximized = state.maximized,
+        .background = c.surface,
+        .height = 60,
+        .leading_width = 320,
+        .center_width = 190,
+        .trailing_width = 152,
+        .minimize = .{ .visible = state.custom, .tag = "minimize" },
+        .maximize = .{ .visible = state.custom, .tag = "maximize" },
+        .restore = .{ .visible = state.custom, .tag = "restore" },
+        .close = .{ .visible = state.custom, .tag = "close" },
+    }, .{ .tag = "title-bar" });
+    {
+        const slot = bar.leading();
+        defer slot.deinit();
+        ui.fill(14, 11, 38, 38, 13, c.primary);
+        ui.icon(21, 18, 24, icons.water, c.on_primary);
+        ui.text(64, 10, 66, 40, .headline_small, "Weir", c.on_surface);
+        const hosts = m.data.hosts;
+        const list = ui.arena().alloc(md3.MenuItem, hosts.len + 2) catch return bar.end();
+        var selected: usize = 0;
+        list[0] = .{ .label = "Localhost", .icon = glyph("Local", icons.laptop) };
+        for (hosts, 1..) |host, i| {
+            list[i] = .{ .label = host.name, .supporting = host.address };
+            if (ui.eql(host.name, m.active_host.slice())) selected = i;
+        }
+        list[list.len - 1] = .{ .label = "Manage servers", .icon = glyph("Settings", icons.cog) };
+        if (md3.dropdown(@src(), list, &selected, .{ .style = .filled, .disabled = m.busy }, at(134, 2, 170, 56).override(.{ .tag = "host" }))) {
+            if (selected == list.len - 1) {
+                m.page = @backingInt(Model.Page.settings);
+                m.settings_tab = 2;
+            } else m.resetHost(if (selected == 0) "localhost" else hosts[selected - 1].name);
+            m.changed = true;
+        }
+    }
+    {
+        const slot = bar.center();
+        defer slot.deinit();
+        const s = m.status();
+        const status = switch (s.backend) {
+            .offline => if (m.data.problem == null) "Connecting" else "Disconnected",
+            .replay => "Replay · simulation",
+            else => if (s.profile.mode == .lockdown and s.profile.enabled) "Lockdown" else if (s.profile.enabled) "Firewall active" else "Firewall off",
+        };
+        const blocked = s.profile.enabled and s.profile.mode == .lockdown and s.enforcing;
+        const bg = if (blocked) c.error_container else c.surface_container_high;
+        const ink = if (blocked) c.on_error_container else c.on_surface_variant;
+        ui.pill(10, 17, 170, status, bg, ink);
+        ui.fill(20, 27, 7, 7, 4, if (s.enforcing) c.primary else ui.warning());
+    }
+    {
+        const slot = bar.trailing();
+        defer slot.deinit();
+        const status = m.status();
+        const snooze = if (status.snoozed) "Resume alerts" else "Snooze alerts for 24 hours";
+        if (ui.iconButton(@src(), 0, 8, snooze, icons.notifications_off, "snooze", status.snoozed)) m.edit(.{ .snooze = !status.snoozed });
+        if (ui.iconButton(@src(), 48, 8, "Incognito history", icons.eye_with_line, "incognito", status.incognito)) {
+            m.edit(.{ .privacy = .{ .app = "*", .enabled = !status.incognito } });
+        }
+        const dark = m.preferences.dark;
+        if (ui.iconButton(@src(), 96, 8, "Switch theme", if (dark) icons.light_up else icons.moon, "theme", null)) m.preferences.dark = !dark;
+    }
+    return bar.end();
+}
+
+fn monitor(m: *Model, w: f32, h: f32) void {
+    const c = ui.colors();
+    if (md3.tabs(@src(), &tabs, &m.view, .{}, at(0, 0, 338, 52))) {
+        m.timeline = .{};
+        m.changed = true;
+    }
+    var window = m.window;
+    if (ui.choose(@src(), &Model.windows, &window, at(w - 168, 0, 168, 56).override(.{ .tag = "period" }))) {
+        if (window == 9) {
+            m.open(.custom, "");
+            const now = m.status().tick.time;
+            m.setInput(0, ui.fmt("{d}", .{now -| 3600}));
+            m.setInput(1, ui.fmt("{d}", .{now}));
+        } else {
+            m.timeline = .{};
+            m.window = window;
+            m.changed = true;
+        }
+    }
+    if (m.view == 0) {
+        if (ui.choose(@src(), &.{ "All traffic", "Apps", "Traffic type", "Paths", "Hosts", "Countries" }, &m.facet, at(w - 348, 0, 166, 56))) {
+            m.filter = .{};
+            m.timeline = .{};
+            m.changed = true;
+        }
+        if (m.facet > 0) {
+            const groups = [_]core.api.Group{ .app, .protocol, .path, .host, .country };
+            const group = groups[m.facet - 1];
+            var list: std.ArrayList(md3.MenuItem) = .empty;
+            var values: std.ArrayList([]const u8) = .empty;
+            var selected: usize = std.math.maxInt(usize);
+            for (m.data.choices) |row| {
+                if (row.group != (if (group == .path) core.api.Group.app else group)) continue;
+                const label = if (group == .app) ui.name(row.name) else row.name;
+                if (ui.eql(m.filter.value.slice(), row.name)) selected = list.items.len;
+                list.append(ui.arena(), .{ .label = label }) catch return;
+                values.append(ui.arena(), row.name) catch return;
+            }
+            const choose = md3.Dropdown{ .placeholder = "Choose a filter" };
+            const x: f32 = if (w < 906) 0 else w - 568;
+            const y: f32 = if (w < 906) 58 else 0;
+            if (md3.dropdown(@src(), list.items, &selected, choose, at(x, y, 206, 56))) {
+                m.filter = .{ .group = group, .value = .init(values.items[selected]) };
+                m.timeline = .{};
+                m.changed = true;
+            }
+        }
+    }
+    if (m.view == 1 and w > 795) {
+        if (ui.segment(@src(), &.{ "Both", "External", "Local" }, &m.scope, at(w - 448, 0, 262, 48))) m.changed = true;
+    }
+    const margin: f32 = if (m.view == 0 and m.facet > 0 and w < 906) 118 else 72;
+    const body = dvui.box(@src(), .{}, at(0, margin, w, h - margin).override(.{ .id_extra = m.view }));
+    defer body.deinit();
+    if (m.data.response.status == null) {
+        const label = if (m.data.problem) |reason| ui.fmt("Cannot reach {s} · {s}", .{ m.active_host.slice(), reason }) else "Connecting to Weir";
+        design.label(ui.rect(0, h / 3, w, 52), .headline_small, label, c.on_surface, true);
+        design.label(ui.rect(0, h / 3 + 52, w, 34), .body_large, "Check the service or choose a saved server above.", c.on_surface_variant, true);
+        return;
+    }
+    switch (@as(Model.View, @fromBackingInt(m.view))) {
+        .graph => graph.draw(m, w, h - margin),
+        .usage => @import("usage.zig").draw(m, w, h - margin),
+        .geo => @import("map.zig").draw(m, w, h - margin),
+    }
+}
+
+pub fn draw(m: *Model, frame: Frame) md3.TitleBar.Result {
+    const prefs = m.preferences;
+    if (m.applied == null or !std.meta.eql(m.applied.?, prefs)) {
+        const levels = [_]md3.DynamicScheme.Level{ .standard, .medium, .high };
+        md3.setTheme(.fromSeed(prefs.seed, prefs.dark, levels[prefs.contrast]));
+        m.applied = prefs;
+    }
+    const c = ui.colors();
+    const size = dvui.windowRect();
+    design.fill(dvui.windowRectScale(), 0, ui.color(c.surface));
+    const result = title(m, frame);
+    const expanded = prefs.drawer and size.w >= 1120;
+    const rail_width: f32 = if (expanded) 200 else 88;
+    const top: f32 = 74;
+    const nav = at(0, top, rail_width, 360);
+    const changed = if (expanded)
+        md3.navigationDrawer(@src(), &pages, &m.page, .{}, nav)
+    else
+        md3.navigationRail(@src(), &pages, &m.page, .{}, nav);
+    if (changed) {
+        m.changed = true;
+        m.search = @splat(0);
+        m.context_rect = null;
+    }
+    const unread = m.status().tick.unread;
+    if (unread > 0) {
+        const label = if (unread > 99) "99+" else ui.fmt("{d}", .{unread});
+        md3.badge(@src(), label, at(if (expanded) 142 else 46, if (expanded) 274 else 276, 28, 16));
+    }
+    const width = size.w - rail_width - 16;
+    const height = size.h - 76;
+    const opts = at(rail_width, 60, width, height).override(.{ .id_extra = m.page });
+    {
+        const panel = md3.surface(@src(), .{ .radius = md3.shape.extra_large, .fill = c.surface_container_low }, opts);
+        defer panel.deinit();
+        const w = width - 48;
+        const h = height - 42;
+        const inner = dvui.box(@src(), .{}, at(24, 18, w, h));
+        defer inner.deinit();
+        monitor(m, w, h);
+    }
+    if (m.notice.slice().len > 0) {
+        const snack = at(size.w / 2 - 208, size.h - 88, 416, 54).override(.{ .id_extra = m.notice_id });
+        if (md3.snackbar(@src(), m.notice.slice(), .{ .close = true }, snack) != .none) m.notice = .{};
+    }
+    if (!std.meta.eql(m.preferences, prefs)) dvui.refresh(null, @src(), null);
+    return result;
+}

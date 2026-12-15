@@ -1,0 +1,173 @@
+const std = @import("std");
+const md3 = @import("md3");
+const dvui = @import("dvui");
+const design = md3.design;
+const Source = std.builtin.SourceLocation;
+const Role = design.Typography;
+pub const icons = dvui.entypo;
+pub const color = design.color;
+pub const colors = design.colors;
+pub const blend = design.layer.blend;
+pub fn eql(a: []const u8, b: []const u8) bool {
+    return std.mem.eql(u8, a, b);
+}
+
+pub fn arena() std.mem.Allocator {
+    return dvui.currentWindow().arena();
+}
+
+pub fn fmt(comptime format: []const u8, args: anytype) []const u8 {
+    return arena().print(format, args) catch "";
+}
+
+pub fn f(n: anytype) f32 {
+    return @floatFromInt(n);
+}
+
+pub fn ratio(n: u64, d: u64) f32 {
+    if (d == 0) return 0;
+    return @min(1, f(n) / f(d));
+}
+
+pub fn name(path: []const u8) []const u8 {
+    if (eql(path, "*")) return "All applications";
+    const pos = std.mem.findLastAny(u8, path, "/\\") orelse return path;
+    return path[pos + 1 ..];
+}
+
+pub fn size(bytes: u64) []const u8 {
+    if (bytes >= 1_000_000_000_000) return fmt("{d:.2} TB", .{f(bytes) / 1e12});
+    if (bytes >= 1_000_000_000) return fmt("{d:.2} GB", .{f(bytes) / 1e9});
+    if (bytes >= 1_000_000) return fmt("{d:.1} MB", .{f(bytes) / 1e6});
+    if (bytes >= 1000) return fmt("{d:.1} KB", .{f(bytes) / 1e3});
+    return fmt("{d} B", .{bytes});
+}
+
+pub fn speed(bytes: u64, bits: bool) []const u8 {
+    if (!bits) return fmt("{s}/s", .{size(bytes)});
+    if (bytes >= 125_000_000) return fmt("{d:.2} Gbps", .{f(bytes) / 125e6});
+    if (bytes >= 125_000 or bytes == 0) return fmt("{d:.2} Mbps", .{f(bytes) / 125e3});
+    return fmt("{d:.1} Kbps", .{f(bytes) / 125});
+}
+
+pub fn time(timestamp: u64) []const u8 {
+    return fmt("{d:0>2}:{d:0>2}:{d:0>2}", .{ timestamp / 3600 % 24, timestamp / 60 % 60, timestamp % 60 });
+}
+
+pub fn date(timestamp: u64) []const u8 {
+    const secs: std.time.epoch.EpochSeconds = .{ .secs = timestamp };
+    const day = secs.getEpochDay().calculateYearDay();
+    const month = day.calculateMonthDay();
+    return fmt("{d}-{d:0>2}-{d:0>2}", .{ day.year, month.month.numeric(), month.day_index + 1 });
+}
+
+pub fn at(x: f32, y: f32, w: f32, h: f32) dvui.Options {
+    return .{ .rect = .{ .x = x, .y = y, .w = @max(1, w), .h = @max(1, h) } };
+}
+
+pub fn rect(x: f32, y: f32, w: f32, h: f32) dvui.RectScale {
+    return dvui.parentGet().screenRectScale(.{ .x = x, .y = y, .w = @max(0, w), .h = @max(0, h) });
+}
+
+pub fn text(x: f32, y: f32, w: f32, h: f32, role: Role, value: []const u8, ink: u24) void {
+    design.label(rect(x, y, w, h), role, value, ink, false);
+}
+
+pub fn mono(x: f32, y: f32, w: f32, h: f32, font_size: f32, value: []const u8, ink: u24, right: bool) void {
+    if (w <= 0) return;
+    const font = dvui.themeGet().font_mono.withSize(font_size);
+    const width = font.textSize(value).w;
+    const box = rect(x, y, w, h);
+    const clip = dvui.clip(box.r);
+    defer dvui.clipSet(clip);
+    design.text(rect(if (right) x + w - width else x, y, width, h), font, value, color(ink));
+}
+
+pub fn fill(x: f32, y: f32, w: f32, h: f32, radius: f32, ink: u24) void {
+    if (w > 0 and h > 0) design.fill(rect(x, y, w, h), radius, color(ink));
+}
+
+pub fn stroke(x: f32, y: f32, w: f32) void {
+    const c = colors();
+    fill(x, y, w, 1, 0, blend(c.surface_container_low, c.outline_variant, 0.55));
+}
+
+pub fn glyph(label: []const u8, tvg: []const u8) md3.Icon {
+    return .{ .name = label, .tvg = tvg };
+}
+
+pub fn icon(x: f32, y: f32, width: f32, tvg: []const u8, ink: u24) void {
+    design.icon(rect(x, y, width, width), glyph("Weir", tvg), color(ink));
+}
+
+pub fn iconButton(src: Source, x: f32, y: f32, label: []const u8, tvg: []const u8, tag: []const u8, selected: ?bool) bool {
+    const options = at(x, y, 44, 44).override(.{ .tag = tag });
+    const hit = md3.iconButton(src, glyph(label, tvg), .{ .selected = selected }, options);
+    _ = md3.tooltip(src, label, .{ .anchor = rect(x, y, 44, 44).r }, .{ .id_extra = 1 });
+    return hit;
+}
+
+pub fn pill(x: f32, y: f32, w: f32, value: []const u8, bg: u24, fg: u24) void {
+    fill(x, y, w, 26, 13, bg);
+    design.label(rect(x + 5, y, w - 10, 26), .label_medium, value, fg, true);
+}
+
+pub fn tile(x: f32, y: f32, app: []const u8) void {
+    const c = colors();
+    const hash = std.hash.Wyhash.hash(0, app);
+    const image = if (std.mem.find(u8, app, "firefox") != null)
+        icons.browser
+    else if (std.mem.find(u8, app, "sync") != null)
+        icons.cycle
+    else if (std.mem.find(u8, app, "spotify") != null)
+        icons.beamed_note
+    else if (std.mem.find(u8, app, "code") != null)
+        icons.code
+    else if (std.mem.find(u8, app, "git") != null)
+        icons.flow_branch
+    else if (std.mem.find(u8, app, "ssh") != null)
+        icons.lock
+    else
+        icons.box;
+    const base = [_]u24{ c.secondary_container, c.tertiary_container, c.primary_container, c.surface_container_highest };
+    const ink = [_]u24{ c.on_secondary_container, c.on_tertiary_container, c.on_primary_container, c.on_surface };
+    fill(x, y, 36, 36, md3.shape.medium, base[hash % 4]);
+    icon(x + 9, y + 9, 18, image, ink[hash % 4]);
+}
+
+pub fn warning() u24 {
+    return if (md3.currentTheme().dark) 0xffc26a else 0x895000;
+}
+
+pub fn choose(src: Source, comptime names: []const []const u8, selected: *usize, opts: dvui.Options) bool {
+    var items: [names.len]md3.MenuItem = undefined;
+    for (names, &items) |value, *item| item.* = .{ .label = value };
+    return md3.dropdown(src, &items, selected, .{}, opts);
+}
+
+pub fn segment(src: Source, comptime names: []const []const u8, selected: *usize, opts: dvui.Options) bool {
+    var items: [names.len]md3.Segment = undefined;
+    for (names, &items) |value, *item| item.* = .{ .label = value };
+    return md3.segmentedButton(src, &items, .{ .selection = .{ .single = selected }, .show_check = false }, opts);
+}
+
+pub fn strokePath(path: *dvui.Path.Builder, thickness: f32, ink: dvui.Color) void {
+    const data = path.build();
+    dvui.Path.stroke(&.{data}, .{ .thickness = thickness, .color = .{ .color = ink }, .join = .round, .endcap_style = .round });
+}
+
+pub fn flag(x: f32, y: f32, code: []const u8) []const u8 {
+    var list = std.mem.tokenizeScalar(u8, @embedFile("flags.txt"), '\n');
+    var i: usize = 0;
+    while (list.next()) |record| : (i += 1) {
+        if (!eql(record[0..2], code)) continue;
+        const uv = dvui.Rect{ .x = f(i % 16) / 16, .y = f(i / 16) / 17, .w = 1.0 / 16.0, .h = 1.0 / 17.0 };
+        const source = dvui.ImageSource{ .imageFile = .{ .bytes = @embedFile("flags.png"), .name = "Country flags" } };
+        dvui.renderImage(source, rect(x, y, 24, 18), .{ .uv = uv, .corners = .round(3) }) catch return code;
+        if (eql(code, "US")) return "United States";
+        if (eql(code, "GB")) return "United Kingdom";
+        return record[3..];
+    }
+    icon(x + 3, y, 18, icons.globe, colors().on_surface_variant);
+    return "Unknown";
+}

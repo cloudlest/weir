@@ -33,6 +33,10 @@ pub fn build(b: *std.Build) void {
     tests.dependOn(&b.addRunArtifact(transport_tests).step);
     b.step("check-transport", "Compile platform transport tests").dependOn(&transport_tests.step);
 
+    if (b.option(bool, "gui", "Build the native desktop client and GUI tests") orelse true) {
+        @import("tools/gui.zig").add(b, core, transport, tests);
+    }
+
     const cli = b.createModule(.{
         .root_source_file = b.path("src/cli/main.zig"),
         .target = target,
