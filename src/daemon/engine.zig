@@ -147,11 +147,21 @@ const Batch = struct {
 
     fn baseline(self: *Batch, app: []const u8, sample: Bytes) !void {
         const db = self.store.db;
-        const q = try db.query("SELECT summary FROM baselines WHERE app=? AND slot=0", .{app});
+        const Baseline = core.tracking.Baseline;
+        const hour = Baseline.hourOfWeek(self.tick.time);
+        const q = try db.query("SELECT slot,summary FROM baselines WHERE app=? AND slot IN (0,?)", .{ app, hour });
         defer q.deinit();
-        var stats: core.tracking.Baseline = if (try q.step()) try api.parse(core.tracking.Baseline, self.a, q.text(0)) else .{};
-        const detection = stats.observe(self.tick.time, sample, self.config.settings.sensitivity);
-        try db.run("INSERT OR REPLACE INTO baselines VALUES(?,0,?)", .{ app, try api.encode(self.a, stats) });
+        var continuous: Baseline = .{};
+        var hourly: Baseline = .{};
+        while (try q.step()) {
+            const slot = try q.int(u8, 0);
+            const target = if (slot == 0) &continuous else &hourly;
+            target.* = try api.parse(Baseline, self.a, q.text(1));
+        }
+        const detection = continuous.observeSeasonal(&hourly, self.tick.time, sample, self.config.settings.sensitivity);
+        try db.run("INSERT OR REPLACE INTO baselines VALUES(?,0,?),(?,?,?)", .{
+            app, try api.encode(self.a, continuous), app, hour, try api.encode(self.a, hourly),
+        });
         if (detection) |reason| {
             const label = if (reason == .spike) "Sustained upload spike" else "Unusual upload ratio";
             const detail = try std.fmt.allocPrint(self.a, "{s} · {d} B/s up, {d} B/s down", .{ label, sample.up, sample.down });
@@ -209,7 +219,7 @@ pub fn ingest(self: *Engine, a: Allocator, now: u64, flows: []const Flow, idle: 
         var f = flow;
         f.time = now;
         f.idle = f.idle or idle;
-        leaders.consider(f);
+        if (!batch.config.isPrivate(f.app)) leaders.consider(f);
         try batch.record(f);
     }
     var total: Bytes = .{};
@@ -324,6 +334,10 @@ test "private traffic counts toward rolling caps through clear and reset without
     var f: Flow = .{ .time = 10, .app = "/bin/sync", .ip = "192.0.2.1", .protocol = "SSH", .up = 70, .down = 500 };
     const first = try e.ingest(a, 10, &.{f}, false);
     try std.testing.expectEqual(policy.Stage.warning, first.config.quotas[0].stage);
+    var top: core.telemetry.Leaders = undefined;
+    try std.testing.expect(region.readTop(1, &top));
+    try std.testing.expectEqual(0, top.len);
+    try std.testing.expectEqual(70, first.tick.traffic.wan.up);
     f.up = 20;
     const second = try e.ingest(a, 11, &.{f}, false);
     try std.testing.expectEqual(policy.Stage.urgent, second.config.quotas[0].stage);
@@ -364,7 +378,7 @@ test "watched peers are deduplicated, blocked domains match boundaries and EWMA 
     try std.testing.expectEqual(125000, (try second.config.guard(f.app, false, 3)).cap);
     const third = try e.ingest(a, 4, &.{f}, false);
     try std.testing.expectEqual(0, third.alerts.len);
-    try std.testing.expectEqual(2, try e.store.db.integer("SELECT count(*) FROM baselines", .{}));
+    try std.testing.expectEqual(4, try e.store.db.integer("SELECT count(*) FROM baselines", .{}));
     const expired = try e.ingest(a, 8, &.{}, false);
     try std.testing.expectEqual(0, expired.config.sanctions.len);
 }

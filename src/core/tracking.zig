@@ -207,7 +207,23 @@ pub const Baseline = struct {
     ratio: u16 = 0,
     last: u64 = 0,
 
+    pub fn hourOfWeek(now: u64) u8 {
+        return @intCast(((now / 3600 + 72) % 168) + 1);
+    }
+
     pub fn observe(self: *Baseline, now: u64, sample: Bytes, config: Sensitivity) ?Detection {
+        return self.compare(now, sample, config, self.*);
+    }
+
+    pub fn observeSeasonal(self: *Baseline, hourly: *Baseline, now: u64, sample: Bytes, config: Sensitivity) ?Detection {
+        // Keep streak counters on the continuous stream so a change of hour cannot interrupt an ongoing alert.
+        const use_hour = hourly.samples >= config.warmup and now -| hourly.last <= 28 * 86400;
+        const detection = self.compare(now, sample, config, if (use_hour) hourly.* else self.*);
+        _ = hourly.observe(now, sample, config);
+        return detection;
+    }
+
+    fn compare(self: *Baseline, now: u64, sample: Bytes, config: Sensitivity, expected: Baseline) ?Detection {
         if (self.samples > 0 and now <= self.last) return null;
         if (now -| self.last > 1) {
             self.spike = 0;
@@ -216,10 +232,10 @@ pub const Baseline = struct {
         self.last = now;
         const up: f64 = @floatFromInt(sample.up);
         const down: f64 = @floatFromInt(sample.down);
-        const learned = self.samples >= config.warmup and sample.up >= config.minimum;
+        const learned = expected.samples >= config.warmup and sample.up >= config.minimum;
         const burst = config.absolute > 0 and sample.up >= config.absolute;
-        const spike = burst or (learned and up > config.factor * @max(1, self.up));
-        const ratio = learned and self.down > self.up and up > config.factor * @max(down, 1);
+        const spike = burst or (learned and up > config.factor * @max(1, expected.up));
+        const ratio = learned and expected.down > expected.up and up > config.factor * @max(down, 1);
         self.spike = if (spike) self.spike +| 1 else 0;
         self.ratio = if (ratio) self.ratio +| 1 else 0;
 
@@ -280,4 +296,19 @@ test "EWMA separates sustained upload and directional change and resets on a gap
     try std.testing.expectEqual(Detection.ratio, stats.observe(55, changed, config).?);
     for (56..58) |i| try std.testing.expect(stats.observe(i, .{ .up = 50000, .down = 50000 }, config) == null);
     try std.testing.expectEqual(Detection.spike, stats.observe(58, .{ .up = 50000, .down = 50000 }, config).?);
+}
+
+test "weekly upload schedules adapt to recurring jobs and keep a continuous alert streak" {
+    const week = 7 * 86400;
+    try std.testing.expectEqual(73, Baseline.hourOfWeek(0));
+    try std.testing.expectEqual(1, Baseline.hourOfWeek(4 * 86400));
+    try std.testing.expectEqual(Baseline.hourOfWeek(3600), Baseline.hourOfWeek(week + 3600));
+    var overall = Baseline{ .up = 5, .samples = 100 };
+    var recurring = Baseline{ .up = 5000, .samples = 100, .last = 3600 };
+    const settings = Sensitivity{ .duration = 2, .minimum = 100 };
+    try std.testing.expectEqual(null, overall.observeSeasonal(&recurring, week + 3600, .{ .up = 5000 }, settings));
+    try std.testing.expectEqual(0, overall.spike);
+    try std.testing.expectEqual(null, overall.observeSeasonal(&recurring, week + 7199, .{ .up = 30000 }, settings));
+    var next: Baseline = .{};
+    try std.testing.expectEqual(Detection.spike, overall.observeSeasonal(&next, week + 7200, .{ .up = 30000 }, settings).?);
 }
