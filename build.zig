@@ -13,6 +13,26 @@ pub fn build(b: *std.Build) void {
     tests.dependOn(&unit.step);
     b.step("test-core", "Run the portable policy and telemetry tests").dependOn(&unit.step);
 
+    const mbed = b.dependencyLazy("mbedtls", .{}) catch return;
+    const tls = @import("tools/tls.zig").library(b, target, mbed);
+    b.step("tls", "Build the embedded TLS library").dependOn(&tls.step);
+
+    const transport = b.addModule("transport", .{
+        .root_source_file = b.path("src/transport/root.zig"),
+        .target = target,
+        .optimize = optimize,
+        .link_libc = true,
+    });
+    transport.addImport("core", core);
+    transport.addCSourceFile(.{ .file = b.path("src/transport/platform.c") });
+    transport.linkLibrary(tls);
+    if (target.result.os.tag == .windows) {
+        for ([_][]const u8{ "ws2_32", "advapi32", "bcrypt" }) |lib| transport.linkSystemLibrary(lib, .{});
+    }
+    const transport_tests = b.addTest(.{ .root_module = transport });
+    tests.dependOn(&b.addRunArtifact(transport_tests).step);
+    b.step("check-transport", "Compile platform transport tests").dependOn(&transport_tests.step);
+
     const sqlite = b.dependencyLazy("sqlite", .{}) catch return;
     const database = b.createModule(.{
         .target = target,
