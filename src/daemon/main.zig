@@ -4,6 +4,7 @@ const net = @import("transport");
 const Store = @import("store.zig");
 const Config = @import("config.zig");
 const Probe = @import("probe.zig");
+const Hygiene = @import("hygiene.zig");
 const Environment = @import("environment.zig");
 const Delivery = @import("delivery.zig");
 const Engine = @import("engine.zig");
@@ -90,6 +91,8 @@ fn run(context: *Context) !void {
     defer if (server.system) |*system| system.close();
     if (!options.replay) {
         server.system = try Environment.init(io, a);
+        const cleanup = try server.hygiene.check(io, a, store, null, net.now());
+        for (cleanup) |entry| server.log(entry);
         const live = try Probe.open(context.init, options, try store.load(a), net.now());
         server.probe = live;
         server.engine.backend = live.backend;
@@ -152,6 +155,7 @@ const Server = struct {
     replay: Replay,
     probe: ?*Probe = null,
     system: ?Environment = null,
+    hygiene: Hygiene = .{},
     key: net.Key = @splat(0),
     lock: std.Io.Mutex = .init,
     changed: std.Io.Condition = .init,
@@ -243,7 +247,7 @@ const Server = struct {
         const replacement = try store.stage(a, request, time, access);
         errdefer store.db.rollback();
         const events = try store.alerts(a, .{ .after = before_id, .kind = .policy }, time);
-        if (self.probe) |p| try p.replace(a, replacement, time);
+        if (self.probe) |p| try p.replace(a, replacement, time, request.changes);
         store.db.exec("COMMIT") catch |err| {
             if (self.probe) |p| try p.rollback(previous);
             return err;
@@ -324,6 +328,8 @@ const Server = struct {
         const result = if (self.probe) |p| blk: {
             self.engine.dropped = p.lost +| p.discarded;
             const rows = try p.finish(a);
+            const cleanup = try self.hygiene.check(self.io, a, self.engine.store, p, time);
+            for (cleanup) |entry| self.log(entry);
             const config = try self.engine.store.load(a);
             const system = &self.system.?;
             try system.resolve(a, time, config, rows);
@@ -333,7 +339,7 @@ const Server = struct {
                 self.log(alert);
             }
             const result = try self.engine.ingest(a, time, rows, system.idle(config.settings.idle_seconds));
-            if (result.changed) try p.replace(a, result.config, time);
+            if (result.changed) try p.replaceStored(a, result.config, time);
             break :blk result;
         } else blk: {
             const before = try self.engine.store.load(a);
@@ -347,6 +353,7 @@ const Server = struct {
 };
 
 test {
+    _ = Hygiene;
     _ = Environment;
     _ = Delivery;
     _ = Store;

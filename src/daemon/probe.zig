@@ -106,7 +106,7 @@ pub fn open(init: std.process.Init, options: Config, config: Store.Config, now: 
     };
     p.geo.city = try database(init.io, a, options.city);
     p.geo.asn = try database(init.io, a, options.asn);
-    try p.replace(a, config, now);
+    try p.replaceStored(a, config, now);
     if (probe_start(handle) != 0) return error.AttachFailed;
     return p;
 }
@@ -153,7 +153,24 @@ fn compile(a: Allocator, config: Store.Config, now: u64) !Rules {
     return rows;
 }
 
-pub fn replace(self: *Probe, a: Allocator, config: Store.Config, now: u64) !void {
+pub fn replaceStored(self: *Probe, a: Allocator, config: Store.Config, now: u64) !void {
+    return self.replace(a, config, now, &.{});
+}
+
+fn requiresImage(app: []const u8, changes: []const api.Change) bool {
+    for (changes) |change| {
+        const path = switch (change) {
+            .rule => |rule| rule.app,
+            .limit => |limit| limit.app,
+            .quota => |quota| quota.app,
+            else => continue,
+        };
+        if (std.mem.eql(u8, app, path)) return true;
+    }
+    return false;
+}
+
+pub fn replace(self: *Probe, a: Allocator, config: Store.Config, now: u64, changes: []const api.Change) !void {
     if (!supported) return error.ProbeUnavailable;
     const settings = config.settings;
     var options: Options = .{
@@ -175,7 +192,7 @@ pub fn replace(self: *Probe, a: Allocator, config: Store.Config, now: u64) !void
         const path = try a.dupeSentinel(u8, row.key_ptr.*, 0);
         switch (probe_rule(self.handle, path, row.value_ptr)) {
             0 => {},
-            -2 => return error.UnknownExecutable,
+            -2 => if (requiresImage(row.key_ptr.*, changes)) return error.UnknownExecutable,
             else => return error.PolicyRejected,
         }
     }

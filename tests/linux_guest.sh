@@ -13,9 +13,11 @@ verify() {
     mkdir -p /srv /opt /var/lib/weir /run/weir
     dd if=/dev/zero of=/srv/data bs=1024 count=128
     echo ready >/srv/health
+    echo 'nameserver 192.0.2.53' >/etc/resolv.conf
     cp /bin/busybox /opt/wget
     cp /bin/busybox /opt/httpd
     /opt/httpd -p 8900 -h /srv
+    /opt/httpd -p 7010 -h /srv
     weir-daemon >/tmp/events &
     daemon=$!
     for i in $(seq 1 60); do
@@ -31,9 +33,20 @@ verify() {
     weir flows --app /opt/wget --json | grep '"inbound":false'
     weir hash /opt/wget --json | grep "$(sha256sum /opt/wget | cut -d' ' -f1)"
     if weir rules block /absent; then exit 1; fi
+    echo 'nameserver 192.0.2.54' >/etc/resolv.conf
+    cp /bin/busybox /opt/old
+    weir rules block /opt/old
+    mv /opt/old /opt/uninstalled
     weir rules block /opt/wget --direction out
     if /opt/wget -O - http://127.0.0.1:8900/health; then exit 1; fi
     if /opt/wget -O - 'http://[::1]:8900/health'; then exit 1; fi
+    cp /bin/busybox /opt/updated
+    mv /opt/updated /opt/wget
+    sleep 6
+    if /opt/wget -O - http://127.0.0.1:8900/health; then exit 1; fi
+    if weir rules --json | grep /opt/old; then exit 1; fi
+    weir alerts --type dns_change --json | grep 'configuration changed'
+    weir alerts --type policy --json | grep 'missing executable'
     weir rules allow /opt/wget --direction out
     /opt/wget -q -O - http://127.0.0.1:8900/health | grep ready
     weir rules block /opt/httpd --direction in
@@ -44,7 +57,12 @@ verify() {
     /opt/wget -q -O - http://127.0.0.1:8900/health | grep ready
     sleep 1.1
     weir alerts --type ask --json | grep /bin/busybox
+    (sleep 1; printf 'GET /health HTTP/1.0\r\n\r\n') | nc -p 22 -w 5 127.0.0.1 7010 >/tmp/management &
+    control=$!
+    sleep 0.2
     weir firewall mode lockdown
+    wait "$control"
+    grep ready /tmp/management
     if /opt/wget -O - http://127.0.0.1:8900/health; then exit 1; fi
     weir firewall mode allow
     weir quotas add --app /opt/wget --size 10KB --direction in --action cutoff
