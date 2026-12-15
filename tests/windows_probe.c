@@ -5,6 +5,7 @@ static DWORD WINAPI capture(HANDLE, const FWPM_FILTER0 *, PSECURITY_DESCRIPTOR, 
 #define FwpmFilterAdd0 capture
 #include "../src/probe/wfp.c"
 #include "../src/probe/windows.c"
+#include "../src/probe/pacing.c"
 
 static unsigned count, management_count, local_count, app_count, prompt_count, budget_count;
 static bool inbound, v6;
@@ -100,9 +101,54 @@ static void events(void) {
     free(p);
 }
 
+static void pacing(void) {
+    struct pacer *s = calloc(1, sizeof(*s));
+    assert(s);
+    for (unsigned i = 0; i < 100; ++i) {
+        struct packet *packet = calloc(1, sizeof(*packet));
+        assert(packet);
+        packet->deadline = (i * 7) % 25;
+        packet->length = 1;
+        push(s, packet);
+    }
+    assert(s->bytes == 100);
+    uint64_t previous = 0;
+    for (unsigned i = 0; i < 100; ++i) {
+        struct packet *packet = pop(s);
+        assert(packet->deadline == i / 4);
+        if (i % 4) assert(packet->sequence > previous);
+        previous = packet->sequence;
+        free(packet);
+    }
+    assert(!s->bytes && !s->count);
+    free(s);
+    struct ports key = { .local_port = 5000, .protocol = IPPROTO_TCP };
+    normalize(key.remote, (uint8_t[]){192,0,2,10}, false);
+    assert(!is_local(key.remote));
+    FWP_BYTE_BLOB id = {0};
+    struct app_rule app = { .id = &id, .policy = {.burst_ms = 1000, .rate = {1000, 0}}, .path = L"C:\\App.exe" };
+    struct app_rule global = { .next = &app, .policy = {.burst_ms = 1000, .rate = {2000, 0}, .fallback = {0,1000}} };
+    struct generation g = { .rules = &global, .config.management = {22, 7010} };
+    uint64_t now = 1000000000;
+    assert(schedule(&g, &key, L"c:\\app.exe", 0, 1000, now) == now);
+    assert(schedule(&g, &key, L"C:\\App.exe", 0, 500, now) == now + 500000000);
+    assert(schedule(&g, &key, L"C:\\other.exe", 0, 1000, now) == now + 250000000);
+    assert(schedule(&g, &key, NULL, 1, 1500, now) == now + 500000000);
+    key.local_port = 7010;
+    assert(schedule(&g, &key, NULL, 1, 1000, now) == now);
+    key.local_port = 5000;
+    normalize(key.remote, (uint8_t[]){100,64,1,2}, false);
+    assert(is_local(key.remote) && schedule(&g, &key, NULL, 1, 5000, now) == now);
+    normalize(key.remote, (uint8_t[16]){0xfe,0x80}, true);
+    assert(is_local(key.remote));
+    normalize(key.remote, (uint8_t[16]){0x20,0x01,0x0d,0xb8}, true);
+    assert(!is_local(key.remote));
+}
+
 int main(void) {
+    pacing();
     events();
     filters();
-    puts("Windows ETW event decoding and WFP filter construction passed.");
+    puts("Windows ETW event decoding, WFP filter construction and rate scheduling passed.");
     return 0;
 }

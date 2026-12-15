@@ -14,6 +14,7 @@ const Sink = *const fn (*Probe, *const Record, ?[*]const u8, u32) callconv(.c) v
 
 extern fn probe_open(object: [*]const u8, length: usize, divert: c_int) ?*Handle;
 extern fn probe_close(handle: *Handle) void;
+extern fn probe_rate_supported(handle: *Handle) c_int;
 extern fn probe_start(handle: *Handle) c_int;
 extern fn probe_begin(handle: *Handle, config: *const Options) c_int;
 extern fn probe_rule(handle: *Handle, app: [*:0]const u8, rule: *const Rule) c_int;
@@ -96,7 +97,7 @@ pub fn open(init: std.process.Init, options: Config, config: Store.Config, now: 
     const handle = probe_open(image, image.len, @intFromBool(options.windivert)) orelse return error.ProbeUnavailable;
     errdefer probe_close(handle);
     p.* = .{
-        .backend = if (linux) .ebpf else .etw,
+        .backend = if (linux) .ebpf else if (probe_rate_supported(handle) != 0) .windivert else .etw,
         .handle = handle,
         .control = options.port,
         .names = .{},
@@ -163,7 +164,9 @@ pub fn replace(self: *Probe, a: Allocator, config: Store.Config, now: u64) !void
     options.management[0] = 22;
     options.management[1] = self.control;
     @memcpy(options.management[2..][0..settings.extra_management.len], settings.extra_management);
-    var rows = try compile(a, config, now);
+    var active = config;
+    if (self.backend == .etw) active.limits = &.{};
+    var rows = try compile(a, active, now);
     try prepareBackend(self.backend, config, &rows);
     errdefer probe_cancel(self.handle);
     if (probe_begin(self.handle, &options) != 0) return error.PolicyUnavailable;
@@ -291,6 +294,13 @@ test "publish independent application, cgroup and WAN controls with correct dire
     try std.testing.expectEqual([2]u8{ 1, 0 }, rows.get("*").?.cutoff);
 }
 
+pub fn checkChanges(backend: api.Backend, changes: []const api.Change) !void {
+    if (backend != .etw) return;
+    for (changes) |change| {
+        if (change == .limit) return error.RateUnavailable;
+    }
+}
+
 fn prepareBackend(backend: api.Backend, config: Store.Config, rows: *Rules) !void {
     if (backend != .etw and backend != .windivert) return;
     for (config.quotas) |q| {
@@ -301,7 +311,7 @@ fn prepareBackend(backend: api.Backend, config: Store.Config, rows: *Rules) !voi
         if (std.mem.startsWith(u8, item.key_ptr.*, "cgroup:")) return error.CgroupUnavailable;
         if (backend == .windivert) continue;
         const row = item.value_ptr;
-        if (row.rate[0] != 0 or row.rate[1] != 0) return error.RateUnavailable;
+        row.rate = .{ 0, 0 };
         for (0..2) |i| {
             if (row.fallback[i] == 0) continue;
             row.cutoff[i] = 1;
@@ -324,7 +334,11 @@ test "driverless Windows rejects speed caps and turns reached fallback caps into
     try std.testing.expectEqual([2]u8{ 0, 1 }, app.cutoff);
     try std.testing.expectEqual([2]u64{ 0, 0 }, app.fallback);
     app.rate[0] = 10;
-    try std.testing.expectError(error.RateUnavailable, prepareBackend(.etw, config, &rows));
+    try prepareBackend(.etw, config, &rows);
+    try std.testing.expectEqual(0, app.rate[0]);
+    try std.testing.expectError(error.RateUnavailable, checkChanges(.etw, &.{.{ .limit = .{ .up_mbps = 1 } }}));
+    try checkChanges(.windivert, &.{.{ .limit = .{ .up_mbps = 1 } }});
+    try checkChanges(.etw, &.{.{ .remove_limit = "*" }});
     try prepareBackend(.windivert, config, &rows);
     _ = try entry(&rows, a, "cgroup:5");
     try std.testing.expectError(error.CgroupUnavailable, prepareBackend(.windivert, config, &rows));

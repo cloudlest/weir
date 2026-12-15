@@ -20,5 +20,6 @@ pub fn linux(b: *std.Build, daemon: *std.Build.Module) void {
 pub fn windows(b: *std.Build, daemon: *std.Build.Module) void {
     daemon.addCSourceFile(.{ .file = b.path("src/probe/windows.c") });
     daemon.addCSourceFile(.{ .file = b.path("src/probe/wfp.c") });
+    daemon.addCSourceFile(.{ .file = b.path("src/probe/pacing.c") });
     for ([_][]const u8{ "fwpuclnt", "tdh", "advapi32", "ws2_32" }) |lib| daemon.linkSystemLibrary(lib, .{});
 }

@@ -158,7 +158,6 @@ static DWORD WINAPI process_events(void *context) {
 struct weir_probe *probe_open(const void *object, size_t length, int divert) {
     (void)object;
     (void)length;
-    (void)divert;
     struct weir_probe *p = calloc(1, sizeof(*p));
     if (!p) return NULL;
     p->trace = UINT64_MAX;
@@ -166,7 +165,12 @@ struct weir_probe *probe_open(const void *object, size_t length, int divert) {
         probe_close(p);
         return NULL;
     }
+    if (divert && weir_pacer_open(p)) fprintf(stderr, "weir: WinDivert unavailable, using WFP quota cutoffs\n");
     return p;
+}
+
+int probe_rate_supported(struct weir_probe *p) {
+    return p->pacer != NULL;
 }
 
 int probe_start(struct weir_probe *p) {
@@ -204,11 +208,13 @@ void probe_close(struct weir_probe *p) {
         WaitForSingleObject(p->consumer, INFINITE);
         CloseHandle(p->consumer);
     }
+    weir_pacer_close(p);
     weir_wfp_close(p);
     free(p);
 }
 
 int probe_poll(struct weir_probe *p, void *context, weir_sink sink, int flush, uint64_t *lost) {
+    if (p->pacer && weir_pacer_poll(p, context, sink)) return -1;
     if (WaitForSingleObject(p->consumer, 0) != WAIT_TIMEOUT) return -1;
     if (flush) {
         struct trace_config query = {0};

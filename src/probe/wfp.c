@@ -46,8 +46,8 @@ int probe_rule(struct weir_probe *p, const char *path, const struct weir_policy 
     struct generation *target = p->staged;
     if (!target) return -1;
     FWP_BYTE_BLOB *id = NULL;
+    WCHAR name[1024] = {0};
     if (strcmp(path, "*")) {
-        WCHAR name[1024];
         if (!MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, path, -1, name, 1024)) return -2;
         if (name[1] != L':' || name[2] != L'\\' || GetDriveTypeW((WCHAR[]){name[0], L':', L'\\', 0}) != DRIVE_FIXED) return -2;
         DWORD attributes = GetFileAttributesW(name);
@@ -65,6 +65,7 @@ int probe_rule(struct weir_probe *p, const char *path, const struct weir_policy 
         if (id) FwpmFreeMemory0((void **)&id);
         return -1;
     }
+    wcscpy(rule->path, name);
     rule->id = id;
     rule->policy = *policy;
     rule->next = target->rules;

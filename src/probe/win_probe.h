@@ -33,6 +33,8 @@ struct connection {
 struct app_rule {
     FWP_BYTE_BLOB *id;
     struct weir_policy policy;
+    WCHAR path[1024];
+    uint64_t deadlines[2][2];
     struct app_rule *next;
 };
 
@@ -54,7 +56,9 @@ struct trace_config {
     WCHAR path[512];
 };
 
+struct pacer;
 struct weir_probe {
+    struct pacer *pacer;
     HANDLE engine, subscription;
     SRWLOCK policy_lock, queue_lock;
     struct generation *active, *staged, *previous;
@@ -69,6 +73,9 @@ struct weir_probe {
     ULONG trace_lost;
 };
 
+int weir_pacer_open(struct weir_probe *probe);
+void weir_pacer_close(struct weir_probe *probe);
+int weir_pacer_poll(struct weir_probe *probe, void *context, weir_sink sink);
 int weir_wfp_open(struct weir_probe *probe);
 void weir_wfp_close(struct weir_probe *probe);
 void weir_enqueue(struct weir_probe *probe, const struct weir_record *record);

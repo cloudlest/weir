@@ -80,14 +80,24 @@ fn run(context: *Context) !void {
         },
         .replay = .{ .control_port = options.port },
     };
+    defer if (server.probe) |p| p.close();
     if (!options.replay) {
         const live = try Probe.open(context.init, options, try store.load(a), net.now());
         server.probe = live;
         server.engine.backend = live.backend;
         server.engine.geo_loaded = live.geo.city != null;
         server.engine.asn_loaded = live.geo.asn != null;
+        if (live.backend == .etw and (options.windivert or (try store.load(a)).limits.len > 0)) {
+            const alert = api.Alert{
+                .time = net.now(),
+                .kind = .probe,
+                .severity = .warning,
+                .message = "WinDivert unavailable. Speed limits are inactive and throttle actions use hard WAN cutoffs.",
+            };
+            _ = try store.alert(alert);
+            server.log(alert);
+        }
     }
-    defer if (server.probe) |p| p.close();
     if (options.remote) server.key = try net.profiles.readKey(io, options.key_file);
     if (options.seed > 0) {
         const start = net.now() -| options.seed;
@@ -103,7 +113,11 @@ fn run(context: *Context) !void {
     var ticks: u64 = 0;
     while (service_stop() == 0) {
         const time = net.now();
-        if (server.probe) |p| try p.poll(time, last != time);
+        if (server.probe) |p| {
+            server.lock.lockUncancelable(io);
+            defer server.lock.unlock(io);
+            try p.poll(time, last != time);
+        }
         if (last != time) {
             try server.tick(time, true);
             last = time;
@@ -210,6 +224,7 @@ const Server = struct {
         const time = net.now();
         const store = self.engine.store;
         if (request.op != .apply) return self.engine.read(a, request, time, access);
+        try Probe.checkChanges(self.engine.backend, request.changes);
         const previous = if (self.probe != null) (try store.load(a)).settings else api.Settings{};
         const replacement = try store.stage(a, request, time, access);
         errdefer store.db.rollback();
