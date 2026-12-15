@@ -141,6 +141,10 @@ pub const Query = struct {
         if (rc != 0) return self.db.failure(rc);
     }
 
+    pub fn reset(self: Query) void {
+        _ = sqlite3_reset(self.stmt);
+    }
+
     pub fn execute(self: Query, args: anytype) !void {
         _ = sqlite3_reset(self.stmt);
         try self.bind(args);

@@ -1,5 +1,6 @@
 const std = @import("std");
 const core = @import("core");
+const history = @import("history.zig");
 const sqlite = @import("sqlite.zig");
 const api = core.api;
 const policy = core.policy;
@@ -170,12 +171,13 @@ fn defineQuota(self: Store, q: policy.Quota, now: u64) !void {
             .out => "up",
             .both => "down+up",
         };
-        var buf: [768]u8 = undefined;
+        const filter = if (std.mem.eql(u8, q.app, "*")) "" else q.app;
+        const range = history.Range.init(.{ .from = start, .to = now, .app = filter, .scope = .wan }, now);
+        var buf: [2048]u8 = undefined;
         const sql = try std.fmt.bufPrint(&buf,
-            \\INSERT INTO ledger(quota,time,amount) SELECT ?,time,sum({s}) FROM traffic t JOIN endpoints e ON e.id=t.endpoint
-            \\WHERE resolution=1 AND time BETWEEN ? AND ? AND lan=0 AND (?='*' OR app=?) GROUP BY time
-        , .{sum});
-        try self.db.run(sql, .{ id, start, now, q.app, q.app });
+            \\INSERT INTO ledger(quota,time,amount) SELECT ?12,t.time,sum({s})
+        ++ history.selection ++ " GROUP BY t.time", .{sum});
+        try self.db.run(sql, range.params() ++ .{id});
     }
     const used: u64 = @intCast(try self.db.integer("SELECT coalesce(sum(amount),0) FROM ledger WHERE quota=? AND time>=?", .{ id, start }));
     try self.db.run("UPDATE quotas SET start=?,used=?,stage=? WHERE id=?", .{ start, used, q.evaluate(used), id });
@@ -306,4 +308,5 @@ test "protected management ports survive whole settings replacement even by an a
 
 test {
     _ = sqlite;
+    _ = history;
 }
