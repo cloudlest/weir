@@ -1,0 +1,72 @@
+BEGIN IMMEDIATE;
+CREATE TABLE IF NOT EXISTS profiles (
+    name TEXT PRIMARY KEY, enabled INTEGER NOT NULL, mode TEXT NOT NULL
+) STRICT;
+INSERT OR IGNORE INTO profiles VALUES ('Home',1,'allow');
+CREATE TABLE IF NOT EXISTS state (
+    id INTEGER PRIMARY KEY CHECK(id=1), active TEXT NOT NULL REFERENCES profiles(name),
+    revision INTEGER NOT NULL DEFAULT 0, settings TEXT NOT NULL DEFAULT '{}', initialized INTEGER NOT NULL DEFAULT 0
+) STRICT;
+INSERT OR IGNORE INTO state(id,active) VALUES (1,'Home');
+INSERT OR IGNORE INTO profiles SELECT 'Work',1,'allow' FROM state WHERE NOT initialized;
+INSERT OR IGNORE INTO profiles SELECT 'Public Wi-Fi',1,'ask' FROM state WHERE NOT initialized;
+INSERT OR IGNORE INTO profiles SELECT 'Metered',1,'allow' FROM state WHERE NOT initialized;
+INSERT OR IGNORE INTO profiles SELECT 'Server Lockdown',1,'lockdown' FROM state WHERE NOT initialized;
+UPDATE state SET initialized=1;
+CREATE TABLE IF NOT EXISTS rules (
+    profile TEXT NOT NULL REFERENCES profiles(name) ON DELETE CASCADE, app TEXT NOT NULL,
+    inbound INTEGER, outbound INTEGER, changed INTEGER NOT NULL,
+    PRIMARY KEY(profile,app)
+) STRICT;
+CREATE TABLE IF NOT EXISTS privacy (app TEXT PRIMARY KEY) STRICT;
+CREATE TABLE IF NOT EXISTS limits (
+    profile TEXT NOT NULL REFERENCES profiles(name) ON DELETE CASCADE, app TEXT NOT NULL,
+    down_mbps REAL NOT NULL, up_mbps REAL NOT NULL, burst_ms INTEGER NOT NULL,
+    PRIMARY KEY(profile,app)
+) STRICT;
+CREATE TABLE IF NOT EXISTS quotas (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, profile TEXT NOT NULL REFERENCES profiles(name) ON DELETE CASCADE,
+    app TEXT NOT NULL, direction TEXT NOT NULL, bytes INTEGER NOT NULL, cycle TEXT NOT NULL, rolling INTEGER NOT NULL,
+    seconds INTEGER NOT NULL, warning INTEGER NOT NULL, urgent INTEGER NOT NULL, action TEXT NOT NULL,
+    fallback_mbps REAL NOT NULL, used INTEGER NOT NULL DEFAULT 0, stage TEXT NOT NULL DEFAULT 'normal',
+    start INTEGER NOT NULL DEFAULT 0
+) STRICT;
+CREATE INDEX IF NOT EXISTS quotas_profile ON quotas(profile);
+CREATE TABLE IF NOT EXISTS ledger (
+    quota INTEGER NOT NULL REFERENCES quotas(id) ON DELETE CASCADE, time INTEGER NOT NULL, amount INTEGER NOT NULL,
+    PRIMARY KEY(quota,time)
+) STRICT, WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS apps (
+    app TEXT PRIMARY KEY, first INTEGER NOT NULL, last INTEGER NOT NULL, version TEXT NOT NULL DEFAULT ''
+) STRICT;
+CREATE TABLE IF NOT EXISTS alerts (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, time INTEGER NOT NULL, app TEXT NOT NULL, kind TEXT NOT NULL,
+    severity TEXT NOT NULL, message TEXT NOT NULL, read INTEGER NOT NULL DEFAULT 0
+) STRICT;
+CREATE INDEX IF NOT EXISTS alerts_time ON alerts(time DESC);
+CREATE INDEX IF NOT EXISTS unread ON alerts(id) WHERE read=0;
+CREATE TABLE IF NOT EXISTS baselines (
+    app TEXT NOT NULL, slot INTEGER NOT NULL, summary TEXT NOT NULL, PRIMARY KEY(app,slot)
+) STRICT;
+CREATE TABLE IF NOT EXISTS seen (
+    app TEXT NOT NULL, kind TEXT NOT NULL, value TEXT NOT NULL, time INTEGER NOT NULL,
+    amount INTEGER NOT NULL, reported INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(app,kind,value)
+) STRICT;
+CREATE TABLE IF NOT EXISTS sanctions (
+    app TEXT PRIMARY KEY, until INTEGER NOT NULL, action TEXT NOT NULL, mbps REAL NOT NULL
+) STRICT;
+CREATE TABLE IF NOT EXISTS endpoints (
+    id INTEGER PRIMARY KEY, app TEXT NOT NULL, host TEXT NOT NULL, ip TEXT NOT NULL, port INTEGER NOT NULL,
+    protocol TEXT NOT NULL, inbound INTEGER NOT NULL, lan INTEGER NOT NULL, country TEXT NOT NULL,
+    asn INTEGER NOT NULL, organization TEXT NOT NULL, lat REAL, lon REAL,
+    UNIQUE(app,host,ip,port,protocol,inbound,lan,country,asn)
+) STRICT;
+CREATE TABLE IF NOT EXISTS traffic (
+    resolution INTEGER NOT NULL, time INTEGER NOT NULL, endpoint INTEGER NOT NULL REFERENCES endpoints(id),
+    down INTEGER NOT NULL, up INTEGER NOT NULL, blocked INTEGER NOT NULL, throttled INTEGER NOT NULL,
+    idle INTEGER NOT NULL, pid INTEGER NOT NULL, cgroup INTEGER NOT NULL, local_port INTEGER NOT NULL,
+    PRIMARY KEY(resolution,time,endpoint)
+) STRICT, WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS traffic_endpoint ON traffic(endpoint,resolution,time);
+PRAGMA user_version=1;
+COMMIT;
