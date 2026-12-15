@@ -170,11 +170,12 @@ fn waveform(m: *Model, data: Series, x: f32, y: f32, w: f32, h: f32) void {
         ui.mono(x - 102, dy - 10, 90, 20, 11, label, c.on_surface_variant, true);
         ui.fill(x, dy, w, 1, 0, ui.blend(c.surface_container_lowest, c.outline_variant, 0.6));
     }
-    for (0..5) |i| {
-        const stamp = data.first + (data.last -| data.first) * i / 4;
+    const intervals: usize = if (w < 230) 1 else if (w < 404) 2 else 4;
+    for (0..intervals + 1) |i| {
+        const stamp = data.first + (data.last -| data.first) * i / intervals;
         const label = if (data.last -| data.first > 86400) ui.date(stamp) else ui.time(stamp);
-        const dx = x + f(i) / 4 * (w - 76);
-        ui.mono(dx, y + h + 7, 76, 20, 11, label, c.on_surface_variant, i == 4);
+        const dx = x + f(i) / f(intervals) * (w - 76);
+        ui.mono(dx, y + h + 7, 76, 20, 11, label, c.on_surface_variant, i == intervals);
     }
     var idle_start: ?f32 = null;
     for (data.rows, 0..) |tick, i| {
@@ -280,17 +281,17 @@ fn summary(m: *Model, w: f32, y: f32) void {
         const x = quarter * f(i) + 20;
         ui.icon(x, y + 20, 17, if (i == 0) ui.icons.arrow_down else ui.icons.arrow_up, inks[i]);
         ui.text(x + 24, y + 17, quarter - 42, 22, .label_large, if (i == 0) "Download" else "Upload", c.on_surface_variant);
-        ui.mono(x, y + 43, quarter - 24, 38, if (w > 980) 25 else 19, ui.speed(amount, m.preferences.bits), inks[i], false);
+        ui.mono(x, y + 43, quarter - 24, 38, if (w > 980) 25 else if (w < 840) 16 else 19, ui.speed(amount, m.preferences.bits), inks[i], false);
         ui.fill(x + quarter - 20, y + 22, 1, 58, 0, c.outline_variant);
     }
-    const x = 2 * quarter + 20;
+    const x = 2 * quarter + (if (w < 875) @as(f32, 6) else 20);
     const used = ui.ratio(tick.quota_used, tick.quota_bytes);
     const active = tick.quota_bytes > 0;
     _ = md3.circularProgress(@src(), if (active) used else ui.ratio(bytes.up, bytes.total(.both)), at(x, y + 25, 48, 48));
     const label = if (active) ui.fmt("Quota   {d:.0}%", .{100 * used}) else "Today";
-    ui.text(x + 60, y + 21, quarter - 84, 24, .label_large, label, c.on_surface_variant);
+    ui.text(x + 52, y + 21, quarter - 64, 24, .label_large, label, c.on_surface_variant);
     const total = if (active) ui.size(tick.quota_used) else ui.size(s.today.total().total(.both));
-    ui.mono(x + 60, y + 48, quarter - 84, 27, if (w > 980) 18 else 14, total, c.on_surface, false);
+    ui.mono(x + 52, y + 48, quarter - 64, 27, if (w > 980) 18 else 13, total, c.on_surface, false);
     const tx = 3 * quarter + 8;
     const wide = quarter - 32;
     const fraction = ui.ratio(s.today.wan.total(.both), s.today.total().total(.both));
@@ -369,9 +370,10 @@ fn inspector(m: *Model, x: f32, w: f32, h: f32) void {
 pub fn draw(m: *Model, w: f32, height: f32) void {
     const c = ui.colors();
     const inks = m.preferences.inks();
-    const h = height - 118;
     const active = m.timeline.inspect > 0;
-    const side: f32 = if (w > 1020 or (active and w > 720)) std.math.clamp(0.268 * w, 284, 398) else 0;
+    const show_summary = !active or height >= 539;
+    const h = if (show_summary) height - 118 else height;
+    const side: f32 = if (w > 1020 or active) std.math.clamp(0.268 * w, 284, 398) else 0;
     const width = w - side - (if (side > 0) @as(f32, 16) else 0);
     ui.fill(0, 0, width, h, md3.shape.large, c.surface_container_lowest);
     const paused = m.timeline.paused > 0;
@@ -399,5 +401,5 @@ pub fn draw(m: *Model, w: f32, height: f32) void {
     scrub(m, data, 112, h - 76, width - 142);
     ui.text(24, h - 65, 76, 28, .label_medium, if (paused) "Paused" else "Live", c.primary);
     if (side > 0) inspector(m, width + 16, side, h);
-    summary(m, w, height - 102);
+    if (show_summary) summary(m, w, height - 102);
 }

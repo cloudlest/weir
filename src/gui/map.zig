@@ -143,7 +143,11 @@ fn world(project: Projection, area: dvui.RectScale, active: []const Flow) ?Polyg
         outlines.append(a, outline.build()) catch return hover;
     }
     dvui.renderTriangles(mesh.build_unowned(), null) catch return hover;
-    dvui.Path.stroke(outlines.items, .{ .thickness = 0.72 * area.s, .color = .{ .color = ui.color(c.surface_container_lowest) }, .closed = true });
+    // Tessellation adds joins and antialiasing vertices. Bound each draw to fit DVUI's 16-bit indices at every zoom level.
+    var batches = std.mem.window(dvui.Path, outlines.items, 24, 24);
+    while (batches.next()) |paths| {
+        dvui.Path.stroke(paths, .{ .thickness = 0.72 * area.s, .color = .{ .color = ui.color(c.surface_container_lowest) }, .closed = true });
+    }
     return hover;
 }
 
