@@ -52,19 +52,27 @@ fn title(m: *Model, state: Frame) md3.TitleBar.Result {
         ui.icon(21, 18, 24, icons.water, c.on_primary);
         ui.text(64, 10, 66, 40, .headline_small, "Weir", c.on_surface);
         const hosts = m.data.hosts;
-        const list = ui.arena().alloc(md3.MenuItem, hosts.len + 2) catch return bar.end();
+        const name = m.active_host.slice();
+        const direct = !std.ascii.eqlIgnoreCase(name, "localhost") and for (hosts) |host| {
+            if (ui.eql(host.name, name)) break false;
+        } else true;
+        const list = ui.arena().alloc(md3.MenuItem, hosts.len + 2 + @as(usize, @intFromBool(direct))) catch @panic("Out of memory");
         var selected: usize = 0;
         list[0] = .{ .label = "Localhost", .icon = glyph("Local", icons.laptop) };
         for (hosts, 1..) |host, i| {
             list[i] = .{ .label = host.name, .supporting = host.address };
             if (ui.eql(host.name, m.active_host.slice())) selected = i;
         }
+        if (direct) {
+            selected = hosts.len + 1;
+            list[selected] = .{ .label = name };
+        }
         list[list.len - 1] = .{ .label = "Manage servers", .icon = glyph("Settings", icons.cog) };
         if (md3.dropdown(@src(), list, &selected, .{ .style = .filled, .disabled = m.busy }, at(134, 2, 170, 56).override(.{ .tag = "host" }))) {
             if (selected == list.len - 1) {
                 m.page = @backingInt(Model.Page.settings);
                 m.settings_tab = 2;
-            } else m.resetHost(if (selected == 0) "localhost" else hosts[selected - 1].name);
+            } else if (selected <= hosts.len) m.resetHost(if (selected == 0) "localhost" else hosts[selected - 1].name);
             m.changed = true;
         }
     }
@@ -72,11 +80,12 @@ fn title(m: *Model, state: Frame) md3.TitleBar.Result {
         const slot = bar.center();
         defer slot.deinit();
         const s = m.status();
-        const status = switch (s.backend) {
+        const mode = switch (s.backend) {
             .offline => if (m.data.problem == null) "Connecting" else "Disconnected",
             .replay => "Replay · simulation",
             else => if (s.profile.mode == .lockdown and s.profile.enabled) "Lockdown" else if (s.profile.enabled) "Firewall active" else "Firewall off",
         };
+        const status = if (s.backend != .offline and !s.can_edit) ui.fmt("{s} · Read only", .{if (s.backend == .replay) "Replay" else mode}) else mode;
         const blocked = s.profile.enabled and s.profile.mode == .lockdown and s.enforcing;
         const bg = if (blocked) c.error_container else c.surface_container_high;
         const ink = if (blocked) c.on_error_container else c.on_surface_variant;

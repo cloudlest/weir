@@ -44,3 +44,7 @@ test "graph keyboard, theme and window actions" {
     try dvui.testing.settle(frame);
     try std.testing.expectEqual(2, model.view);
 }
+
+test {
+    _ = @import("worker.zig");
+}
