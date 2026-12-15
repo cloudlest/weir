@@ -1,6 +1,5 @@
 const std = @import("std");
 const core = @import("core");
-const net = @import("transport");
 const windows = @import("builtin").os.tag == .windows;
 const mem = std.mem;
 const Config = @This();
@@ -19,6 +18,7 @@ city: []const u8 = "",
 asn: []const u8 = "",
 latitude: ?f64 = null,
 longitude: ?f64 = null,
+alert_log: []const u8 = "",
 webhook: []const u8 = "",
 webhook_type: enum { json, slack, discord, ntfy, pagerduty } = .json,
 webhook_key_file: []const u8 = "",
@@ -36,7 +36,47 @@ fn flag(value: []const u8) !bool {
 }
 
 fn setting(self: *Config, a: mem.Allocator, key: []const u8, value: []const u8) !void {
-    if (mem.eql(u8, key, "DbStorageDirectory")) self.data_dir = value else if (mem.eql(u8, key, "RuntimeDirectory")) self.run_dir = value else if (mem.eql(u8, key, "RemoteEnabled")) self.remote = try flag(value) else if (mem.eql(u8, key, "RemoteAddress")) self.address = try a.dupeSentinel(u8, value, 0) else if (mem.eql(u8, key, "RemotePort")) self.port = try std.fmt.parseInt(u16, value, 10) else if (mem.eql(u8, key, "RemoteTokenFile")) self.key_file = value else if (mem.eql(u8, key, "RemoteAllow")) self.allow = value else if (mem.eql(u8, key, "RemoteReadOnly")) self.read_only = try flag(value) else if (mem.eql(u8, key, "CityDatabase")) self.city = value else if (mem.eql(u8, key, "AsnDatabase")) self.asn = value else if (mem.eql(u8, key, "HomeLatitude")) self.latitude = try std.fmt.parseFloat(f64, value) else if (mem.eql(u8, key, "HomeLongitude")) self.longitude = try std.fmt.parseFloat(f64, value) else if (mem.eql(u8, key, "WebhookUrl")) self.webhook = value else if (mem.eql(u8, key, "WebhookType")) self.webhook_type = std.meta.stringToEnum(@FieldType(Config, "webhook_type"), value) orelse return error.InvalidWebhook else if (mem.eql(u8, key, "WebhookKeyFile")) self.webhook_key_file = value else if (mem.eql(u8, key, "CertificateBundle")) self.ca_bundle = value else if (mem.eql(u8, key, "WinDivert")) self.windivert = try flag(value) else return error.UnknownOption;
+    const Key = enum {
+        DbStorageDirectory,
+        RuntimeDirectory,
+        RemoteEnabled,
+        RemoteAddress,
+        RemotePort,
+        RemoteTokenFile,
+        RemoteAllow,
+        RemoteReadOnly,
+        CityDatabase,
+        AsnDatabase,
+        HomeLatitude,
+        HomeLongitude,
+        AlertLogFile,
+        WebhookUrl,
+        WebhookType,
+        WebhookKeyFile,
+        CertificateBundle,
+        WinDivert,
+    };
+    const option = std.meta.stringToEnum(Key, key) orelse return error.UnknownOption;
+    switch (option) {
+        .DbStorageDirectory => self.data_dir = value,
+        .RuntimeDirectory => self.run_dir = value,
+        .RemoteEnabled => self.remote = try flag(value),
+        .RemoteAddress => self.address = try a.dupeSentinel(u8, value, 0),
+        .RemotePort => self.port = try std.fmt.parseInt(u16, value, 10),
+        .RemoteTokenFile => self.key_file = value,
+        .RemoteAllow => self.allow = value,
+        .RemoteReadOnly => self.read_only = try flag(value),
+        .CityDatabase => self.city = value,
+        .AsnDatabase => self.asn = value,
+        .HomeLatitude => self.latitude = try std.fmt.parseFloat(f64, value),
+        .HomeLongitude => self.longitude = try std.fmt.parseFloat(f64, value),
+        .AlertLogFile => self.alert_log = value,
+        .WebhookUrl => self.webhook = value,
+        .WebhookType => self.webhook_type = std.meta.stringToEnum(@FieldType(Config, "webhook_type"), value) orelse return error.InvalidWebhook,
+        .WebhookKeyFile => self.webhook_key_file = value,
+        .CertificateBundle => self.ca_bundle = value,
+        .WinDivert => self.windivert = try flag(value),
+    }
 }
 
 pub fn parse(self: *Config, a: mem.Allocator, text: []const u8) !void {
@@ -107,7 +147,15 @@ pub fn load(init: std.process.Init, args: []const [:0]const u8) !Config {
         if (i >= args.len) return error.MissingArgument;
         const value = args[i];
         if (mem.eql(u8, arg, "--config")) continue;
-        if (mem.eql(u8, arg, "--data-dir")) result.data_dir = value else if (mem.eql(u8, arg, "--run-dir")) result.run_dir = value else if (mem.eql(u8, arg, "--seed")) result.seed = try std.fmt.parseInt(u16, value, 10) else if (mem.eql(u8, arg, "--ticks")) result.ticks = try std.fmt.parseInt(u32, value, 10) else return error.UnknownOption;
+        if (mem.eql(u8, arg, "--data-dir")) {
+            result.data_dir = value;
+        } else if (mem.eql(u8, arg, "--run-dir")) {
+            result.run_dir = value;
+        } else if (mem.eql(u8, arg, "--seed")) {
+            result.seed = try std.fmt.parseInt(u16, value, 10);
+        } else if (mem.eql(u8, arg, "--ticks")) {
+            result.ticks = try std.fmt.parseInt(u32, value, 10);
+        } else return error.UnknownOption;
     }
     try result.validate();
     return result;

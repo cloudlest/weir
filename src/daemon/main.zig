@@ -4,6 +4,7 @@ const net = @import("transport");
 const Store = @import("store.zig");
 const Config = @import("config.zig");
 const Probe = @import("probe.zig");
+const Delivery = @import("delivery.zig");
 const Engine = @import("engine.zig");
 const Replay = @import("replay.zig");
 const api = core.api;
@@ -66,8 +67,11 @@ fn run(context: *Context) !void {
     const store = try Store.open(path);
     defer store.close();
     try store.refreshQuotas(a, net.now() -| options.seed);
+    const delivery = try Delivery.init(context.init, options);
+    defer delivery.close();
     const server = try a.create(Server);
     server.* = .{
+        .delivery = delivery,
         .io = io,
         .gpa = context.init.gpa,
         .config = options,
@@ -95,8 +99,9 @@ fn run(context: *Context) !void {
                 .severity = .warning,
                 .message = "WinDivert unavailable. Speed limits are inactive and throttle actions use hard WAN cutoffs.",
             };
-            _ = try store.alert(alert);
-            server.log(alert);
+            var warning = alert;
+            warning.id = try store.alert(alert);
+            server.log(warning);
         }
     }
     if (options.remote) server.key = try net.profiles.readKey(io, options.key_file);
@@ -136,6 +141,7 @@ fn run(context: *Context) !void {
 }
 
 const Server = struct {
+    delivery: *Delivery,
     io: std.Io,
     gpa: Allocator,
     config: Config,
@@ -190,8 +196,10 @@ const Server = struct {
             var buf: [128]u8 = undefined;
             const message = try mem.print(&buf, "Remote client connected from {s}", .{mem.sliceTo(&c.peer, 0)});
             const alert: api.Alert = .{ .time = net.now(), .kind = .remote, .message = message };
-            _ = try self.engine.store.alert(alert);
-            self.log(alert);
+            var remote = alert;
+            remote.id = try self.engine.store.alert(alert);
+            self.log(remote);
+            self.notify();
         }
         var arena = std.heap.ArenaAllocator.init(self.gpa);
         defer arena.deinit();
@@ -227,13 +235,16 @@ const Server = struct {
         if (request.op != .apply) return self.engine.read(a, request, time, access);
         try Probe.checkChanges(self.engine.backend, request.changes);
         const previous = if (self.probe != null) (try store.load(a)).settings else api.Settings{};
+        const before_id = try store.db.integer("SELECT coalesce(max(id),0) FROM alerts", .{});
         const replacement = try store.stage(a, request, time, access);
         errdefer store.db.rollback();
+        const events = try store.alerts(a, .{ .after = before_id, .kind = .policy }, time);
         if (self.probe) |p| try p.replace(a, replacement, time);
         store.db.exec("COMMIT") catch |err| {
             if (self.probe) |p| try p.rollback(previous);
             return err;
         };
+        for (events) |entry| self.log(entry);
         self.notify();
         return .{ .op = .apply, .revision = replacement.revision };
     }
@@ -295,11 +306,7 @@ const Server = struct {
     }
 
     fn log(self: *Server, entry: api.Alert) void {
-        const data = api.encode(self.gpa, entry) catch return;
-        defer self.gpa.free(data);
-        const out = std.Io.File.stdout();
-        out.writeStreamingAll(self.io, data) catch return;
-        out.writeStreamingAll(self.io, "\n") catch return;
+        self.delivery.publish(entry);
     }
 
     fn tick(self: *Server, time: u64, live: bool) !void {
@@ -327,6 +334,7 @@ const Server = struct {
 };
 
 test {
+    _ = Delivery;
     _ = Store;
     _ = Config;
     _ = Engine;
