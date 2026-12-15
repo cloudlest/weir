@@ -91,6 +91,7 @@ pub const Alert = struct {
     severity: Severity = .info,
     message: []const u8,
     read: bool = false,
+    inbound: ?bool = null,
 };
 
 pub const Profile = struct {
@@ -221,6 +222,7 @@ pub const Query = struct {
     after: i64 = 0,
     offset: u32 = 0,
     max: u16 = 100,
+    trends: bool = false,
 
     pub fn range(self: Query, now: u64) struct { u64, u64 } {
         const end = if (self.to == 0) now else self.to;
@@ -248,6 +250,11 @@ pub const Request = struct {
         if (self.changes.len > 256) return error.BatchTooLarge;
         for (self.changes) |change| try change.validate();
     }
+};
+
+pub const Trend = struct {
+    app: []const u8,
+    bytes: [24]u64 = @splat(0),
 };
 
 pub const Usage = struct {
@@ -292,6 +299,8 @@ pub const Response = struct {
     usage: ?[]const Usage = null,
     history: ?[]const telemetry.Tick = null,
     alerts: ?[]const Alert = null,
+    pending: ?[]const Alert = null,
+    trends: ?[]const Trend = null,
     profiles: ?[]const Profile = null,
     rules: ?[]const policy.Rule = null,
     limits: ?[]const policy.Limit = null,

@@ -41,7 +41,7 @@ CREATE TABLE IF NOT EXISTS apps (
 ) STRICT;
 CREATE TABLE IF NOT EXISTS alerts (
     id INTEGER PRIMARY KEY AUTOINCREMENT, time INTEGER NOT NULL, app TEXT NOT NULL, kind TEXT NOT NULL,
-    severity TEXT NOT NULL, message TEXT NOT NULL, read INTEGER NOT NULL DEFAULT 0
+    severity TEXT NOT NULL, message TEXT NOT NULL, read INTEGER NOT NULL DEFAULT 0, inbound INTEGER
 ) STRICT;
 CREATE INDEX IF NOT EXISTS alerts_time ON alerts(time DESC);
 CREATE INDEX IF NOT EXISTS unread ON alerts(id) WHERE read=0;
@@ -68,5 +68,5 @@ CREATE TABLE IF NOT EXISTS traffic (
     PRIMARY KEY(resolution,time,endpoint)
 ) STRICT, WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS traffic_endpoint ON traffic(endpoint,resolution,time);
-PRAGMA user_version=1;
+PRAGMA user_version=2;
 COMMIT;

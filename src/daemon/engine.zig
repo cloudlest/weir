@@ -56,6 +56,21 @@ const Batch = struct {
         self.changed = true;
     }
 
+    fn prompt(self: *Batch, flow: Flow, dest: []const u8) !void {
+        const direction = if (flow.inbound) "inbound" else "outbound";
+        const db = self.store.db;
+        const recent = try db.integer(
+            "SELECT EXISTS(SELECT 1 FROM alerts WHERE kind='ask' AND app=? AND inbound=? AND time>?)",
+            .{ flow.app, flow.inbound, self.tick.time -| 20 },
+        );
+        if (recent != 0) return;
+        const message = try self.a.print("Approve {s} connections{s}{s}?", .{ direction, if (dest.len > 0) " · " else "", dest });
+        var row = api.Alert{ .app = flow.app, .time = self.tick.time, .kind = .ask, .severity = .warning, .message = message, .inbound = flow.inbound };
+        row.id = try self.store.alert(row);
+        try self.alerts.append(self.a, row);
+        self.tick.alerts +|= 1;
+    }
+
     fn signal(self: *Batch, app: []const u8, kind: api.Kind, value: []const u8, amount: u64, threshold: u64, cooldown: u64) !void {
         if (!self.config.settings.enabled(kind) and self.config.settings.anomaly_action == .alert) return;
         const db = self.store.db;
@@ -81,7 +96,6 @@ const Batch = struct {
             .new_asn => "New network",
             .suspicious => "Blocklist match",
             .inbound => "Connection on watched port",
-            .ask => "Connection needs approval",
             .blocked => "Connection blocked",
             .rate => "Rate limit active",
             else => "Activity",
@@ -98,11 +112,11 @@ const Batch = struct {
         if (f.blocked) self.tick.blocked +|= 1;
         if (f.idle) self.tick.idle = 1;
         if (self.config.isPrivate(f.app)) {
-            if (f.prompt) try self.emit(f.app, .ask, .warning, "Connection needs approval");
+            if (f.prompt) try self.prompt(f, "");
             return;
         }
         const dest = if (f.host.len > 0) f.host else f.ip;
-        if (f.prompt) try self.signal(f.app, .ask, dest, 1, 1, 20) else if (f.blocked) try self.signal(f.app, .blocked, dest, 1, 1, 300);
+        if (f.prompt) try self.prompt(f, dest) else if (f.blocked) try self.signal(f.app, .blocked, dest, 1, 1, 300);
         if (f.throttled) try self.signal(f.app, .rate, "Transfer capped", 1, 1, 300);
         try history.record(self.store, f);
         if (f.blocked and f.up == 0 and f.down == 0) return;
@@ -274,6 +288,11 @@ pub fn read(self: *Engine, a: Allocator, request: api.Request, now: u64, access:
     if (dashboard or request.op == .usage) response.usage = try history.usage(self.store.db, a, range);
     if (dashboard or request.op == .history) response.history = try history.history(self.store.db, a, range);
     if (dashboard or request.op == .alerts or request.op == .watch) response.alerts = try self.store.alerts(a, q, now);
+    if (dashboard and q.trends) response.trends = try history.trends(self.store.db, a, now, q.max);
+    if (dashboard and config.profile.enabled and config.profile.mode == .ask) {
+        const pending = api.Query{ .kind = .ask, .window = 300, .unread = true, .max = 64 };
+        response.pending = try self.store.alerts(a, pending, now);
+    }
     if (dashboard or request.op == .profiles) response.profiles = try self.store.profiles(a);
     if (dashboard or request.op == .settings) response.settings = config.settings;
     if (dashboard or request.op == .rules) response.rules = config.rules;
@@ -348,4 +367,25 @@ test "watched peers are deduplicated, blocked domains match boundaries and EWMA 
     try std.testing.expectEqual(2, try e.store.db.integer("SELECT count(*) FROM baselines", .{}));
     const expired = try e.ingest(a, 8, &.{}, false);
     try std.testing.expectEqual(0, expired.config.sanctions.len);
+}
+
+test "prompts preserve direction and ignore dashboard time and host filters" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const region = try a.create(core.telemetry.Region);
+    region.init();
+    var e = Engine{ .store = try Store.open(":memory:"), .region = region };
+    defer e.store.close();
+    _ = try e.store.stage(a, .{ .op = .apply, .changes = &.{.{ .mode = .ask }} }, 1, .admin);
+    try e.store.db.exec("COMMIT");
+    var flow = Flow{ .app = "/bin/new", .time = 40, .ip = "192.0.2.8", .protocol = "TCP", .prompt = true, .blocked = true };
+    _ = try e.ingest(a, 40, &.{ flow, flow }, false);
+    flow.inbound = true;
+    _ = try e.ingest(a, 41, &.{flow}, false);
+    const response = try e.read(a, .{ .op = .dashboard, .query = .{ .to = 2, .host = "unrelated" } }, 42, .operator);
+    const pending = response.pending.?;
+    try std.testing.expectEqual(2, pending.len);
+    try std.testing.expect(pending[0].inbound.?);
+    try std.testing.expect(!pending[1].inbound.?);
 }

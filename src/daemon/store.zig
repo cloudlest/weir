@@ -54,7 +54,9 @@ select_endpoint: sqlite.Query,
 pub fn open(path: [:0]const u8) !Store {
     const db = try sqlite.Database.open(path);
     errdefer db.close();
-    if (try db.integer("PRAGMA user_version", .{}) > 1) return error.NewerDatabase;
+    const version = try db.integer("PRAGMA user_version", .{});
+    if (version > 2) return error.NewerDatabase;
+    if (version == 1) try db.exec("BEGIN IMMEDIATE; ALTER TABLE alerts ADD COLUMN inbound INTEGER; PRAGMA user_version=2; COMMIT;");
     try db.exec(@embedFile("schema.sql"));
     const insert = try db.prepare(
         \\INSERT INTO traffic VALUES (?,?,?,?,?,?,?,?,?,?,?)
@@ -113,8 +115,8 @@ pub fn load(self: Store, a: Allocator) !Config {
 }
 
 pub fn alert(self: Store, entry: api.Alert) !i64 {
-    try self.db.run("INSERT INTO alerts(time,app,kind,severity,message) VALUES(?,?,?,?,?)", .{
-        entry.time, entry.app, entry.kind, entry.severity, entry.message,
+    try self.db.run("INSERT INTO alerts(time,app,kind,severity,message,inbound) VALUES(?,?,?,?,?,?)", .{
+        entry.time, entry.app, entry.kind, entry.severity, entry.message, entry.inbound,
     });
     return self.db.lastId();
 }
@@ -136,7 +138,7 @@ pub fn alerts(self: Store, a: Allocator, query: api.Query, now: u64) ![]api.Aler
         .severity => "CASE severity WHEN 'critical' THEN 0 WHEN 'warning' THEN 1 ELSE 2 END,id DESC",
     };
     const sql = try std.fmt.allocPrint(a,
-        \\SELECT id,time,app,kind,severity,message,read FROM alerts WHERE time BETWEEN ? AND ? AND id>?
+        \\SELECT id,time,app,kind,severity,message,read,inbound FROM alerts WHERE time BETWEEN ? AND ? AND id>?
         \\AND (NOT ? OR read=0) AND (?='' OR app=?) AND (? IS NULL OR kind=?) AND (? IS NULL OR severity=?)
         \\ORDER BY {s} LIMIT ? OFFSET ?
     , .{order});

@@ -222,3 +222,43 @@ test "unaligned ranges select the same exact total for fine and coarse queries" 
         }
     }
 }
+
+pub fn trends(db: Database, a: Allocator, now: u64, limit: u16) ![]api.Trend {
+    const last = now / 3600;
+    const first = last -| 23;
+    const samples = try db.query(
+        \\SELECT e.app,t.time/3600,sum(t.down+t.up) FROM traffic t JOIN endpoints e ON t.endpoint=e.id
+        \\WHERE t.resolution=3600 AND t.time BETWEEN ? AND ? GROUP BY e.app,t.time ORDER BY e.app,t.time
+    , .{ first * 3600, now });
+    defer samples.deinit();
+    var list: std.ArrayList(api.Trend) = .empty;
+    while (try samples.step()) {
+        const app = samples.text(0);
+        if (list.items.len == 0 or !std.mem.eql(u8, list.items[list.items.len - 1].app, app)) {
+            if (list.items.len == limit) break;
+            try list.append(a, .{ .app = try a.dupe(u8, app) });
+        }
+        const index = 23 - (last - try samples.int(u64, 1));
+        list.items[list.items.len - 1].bytes[index] = try samples.int(u64, 2);
+    }
+    return list.items;
+}
+
+test "hourly per-app series preserve zero gaps and combine endpoints" {
+    const store = try Store.open(":memory:");
+    defer store.close();
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const now = 48 * 3600;
+    for ([_]u64{ 0, 2, 23, 24 }) |ago| {
+        for ([_][]const u8{ "192.0.2.1", "192.0.2.2" }) |ip| {
+            try record(store, .{ .time = now - ago * 3600, .app = "/bin/sync", .ip = ip, .protocol = "TCP", .down = 42 });
+        }
+    }
+    const result = try trends(store.db, arena.allocator(), now, 1);
+    try std.testing.expectEqual(1, result.len);
+    try std.testing.expectEqual(84, result[0].bytes[0]);
+    try std.testing.expectEqual(84, result[0].bytes[21]);
+    try std.testing.expectEqual(0, result[0].bytes[22]);
+    try std.testing.expectEqual(84, result[0].bytes[23]);
+}
