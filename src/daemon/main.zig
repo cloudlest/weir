@@ -1,0 +1,293 @@
+const std = @import("std");
+const core = @import("core");
+const net = @import("transport");
+const Store = @import("store.zig");
+const Config = @import("config.zig");
+const Engine = @import("engine.zig");
+const Replay = @import("replay.zig");
+const api = core.api;
+const mem = std.mem;
+const Allocator = mem.Allocator;
+const Dir = std.Io.Dir;
+
+extern fn service_dispatch(c_int, *const fn (*Context) callconv(.c) c_int, *Context) c_int;
+extern fn service_ready() void;
+extern fn service_stop() c_int;
+
+const Context = struct { init: std.process.Init, config: Config };
+const help =
+    \\weir-daemon [--config PATH] [--console] [--data-dir PATH] [--run-dir PATH]
+    \\            [--replay [--seed SECONDS]] [--ticks N]
+    \\Use --replay for a synthetic stream without OS enforcement. --seed accepts 0 to 3600 seconds.
+    \\Windows uses the Service Control Manager unless --console or --replay is selected.
+    \\
+;
+
+pub fn main(init: std.process.Init) !u8 {
+    const args = try init.minimal.args.toSlice(init.arena.allocator());
+    for (args[1..]) |arg| {
+        if (mem.eql(u8, arg, "--help")) {
+            try std.Io.File.stdout().writeStreamingAll(init.io, help);
+            return 0;
+        }
+    }
+    const config = Config.load(init, args[1..]) catch |err| {
+        std.log.err("Configuration failed ({s})", .{@errorName(err)});
+        return 2;
+    };
+    var context: Context = .{ .init = init, .config = config };
+    return @intCast(service_dispatch(@intFromBool(config.console or config.replay), serve, &context));
+}
+
+fn serve(context: *Context) callconv(.c) c_int {
+    run(context) catch |err| {
+        std.log.err("Service stopped ({s})", .{@errorName(err)});
+        return 1;
+    };
+    return 0;
+}
+
+fn run(context: *Context) !void {
+    const options = context.config;
+    const io = context.init.io;
+    const a = context.init.arena.allocator();
+    try net.init();
+    defer net.deinit();
+    const cwd = Dir.cwd();
+    try cwd.createDirPath(io, options.data_dir);
+    try cwd.createDirPath(io, options.run_dir);
+    const path = try a.printSentinel("{s}/weir.db", .{options.data_dir}, 0);
+    const map_path = try a.printSentinel("{s}/telemetry.shm", .{options.run_dir}, 0);
+    const sock_path = try a.printSentinel("{s}/control.sock", .{options.run_dir}, 0);
+    const mapping = try net.Mapping(true).open(map_path);
+    defer mapping.close();
+    const store = try Store.open(path);
+    defer store.close();
+    const server = try a.create(Server);
+    server.* = .{
+        .io = io,
+        .gpa = context.init.gpa,
+        .config = options,
+        .engine = .{
+            .store = store,
+            .region = mapping.region,
+            .control_port = options.port,
+            .remote_enabled = options.remote,
+            .home_lat = options.latitude,
+            .home_lon = options.longitude,
+        },
+        .replay = .{ .control_port = options.port },
+    };
+    if (!options.replay) return error.ProbeUnavailable;
+    if (options.remote) server.key = try net.profiles.readKey(io, options.key_file);
+    if (options.seed > 0) {
+        const start = net.now() -| options.seed;
+        for (0..options.seed) |i| try server.tick(start + i, false);
+    }
+    var local = try net.Listener.local(sock_path);
+    defer local.close();
+    var remote = if (options.remote) try net.Listener.tcp(options.address, options.port) else null;
+    defer if (remote) |listener| listener.close();
+    defer server.stop();
+    service_ready();
+    var last: u64 = 0;
+    var ticks: u64 = 0;
+    while (service_stop() == 0) {
+        const time = net.now();
+        if (last != time) {
+            try server.tick(time, true);
+            last = time;
+            ticks += 1;
+            if (options.ticks > 0 and ticks >= options.ticks) break;
+        }
+        if (local.accept()) |connection| server.dispatch(connection);
+        if (remote) |*tcp| {
+            if (tcp.accept()) |connection| {
+                if (options.allowed(mem.sliceTo(&connection.peer, 0))) server.dispatch(connection) else connection.close();
+            }
+        }
+        net.sleep(20);
+    }
+}
+
+const Server = struct {
+    io: std.Io,
+    gpa: Allocator,
+    config: Config,
+    engine: Engine,
+    replay: Replay,
+    key: net.Key = @splat(0),
+    lock: std.Io.Mutex = .init,
+    changed: std.Io.Condition = .init,
+    generation: u64 = 0,
+    workers: std.atomic.Value(u32) = .init(0),
+    closing: bool = false,
+
+    fn stop(self: *Server) void {
+        self.lock.lockUncancelable(self.io);
+        self.closing = true;
+        self.changed.broadcast(self.io);
+        self.lock.unlock(self.io);
+        while (self.workers.load(.acquire) != 0) net.sleep(10);
+        std.crypto.secureZero(u8, &self.key);
+    }
+
+    fn dispatch(self: *Server, connection: net.Connection) void {
+        if (self.workers.load(.acquire) >= 24) {
+            connection.close();
+            return;
+        }
+        _ = self.workers.fetchAdd(1, .acq_rel);
+        const thread = std.Thread.spawn(.{ .stack_size = 2 * 1024 * 1024 }, handle, .{ self, connection }) catch {
+            _ = self.workers.fetchSub(1, .acq_rel);
+            connection.close();
+            return;
+        };
+        thread.detach();
+    }
+
+    fn handle(self: *Server, client: net.Connection) void {
+        defer _ = self.workers.fetchSub(1, .acq_rel);
+        var connection = client;
+        defer connection.close();
+        self.session(&connection) catch |err| switch (err) {
+            error.Disconnected, error.AuthenticationFailed, error.Timeout => {},
+            else => std.log.warn("Client disconnected ({s})", .{@errorName(err)}),
+        };
+    }
+
+    fn session(self: *Server, c: *net.Connection) !void {
+        if (!c.local) {
+            try c.secure(&self.key, true);
+            self.lock.lockUncancelable(self.io);
+            defer self.lock.unlock(self.io);
+            var buf: [128]u8 = undefined;
+            const message = try mem.print(&buf, "Remote client connected from {s}", .{mem.sliceTo(&c.peer, 0)});
+            const alert: api.Alert = .{ .time = net.now(), .kind = .remote, .message = message };
+            _ = try self.engine.store.alert(alert);
+            self.log(alert);
+        }
+        var arena = std.heap.ArenaAllocator.init(self.gpa);
+        defer arena.deinit();
+        const a = arena.allocator();
+        while (true) {
+            _ = arena.reset(.retain_capacity);
+            const msg = try c.receive(a, true);
+            const request = api.parse(api.Request, a, msg.payload) catch {
+                try c.send(.response, msg.header.id, try api.encode(a, api.Response.failed(.status, error.InvalidRequest)));
+                return;
+            };
+            const access: Store.Access = if (c.local) switch (c.role) {
+                2 => .admin,
+                1 => .operator,
+                else => .monitor,
+            } else if (self.config.read_only) .monitor else .operator;
+            if (request.op == .watch) return self.watch(c, access, msg.header.id, request);
+            const response = self.command(a, request, access) catch |err| api.Response.failed(request.op, err);
+            var bytes = try api.encode(a, response);
+            if (bytes.len > api.response_max) bytes = try api.encode(a, api.Response.failed(request.op, error.ResponseTooLarge));
+            try c.send(.response, msg.header.id, bytes);
+        }
+    }
+
+    fn command(self: *Server, a: Allocator, request: api.Request, access: Store.Access) !api.Response {
+        try request.validate();
+        if (request.op == .hash) return self.hash(a, request.query.app, access);
+        self.lock.lockUncancelable(self.io);
+        defer self.lock.unlock(self.io);
+        if (self.closing) return error.Stopping;
+        const time = net.now();
+        const store = self.engine.store;
+        if (request.op != .apply) return self.engine.read(a, request, time, access);
+        const replacement = try store.stage(a, request, time, access);
+        errdefer store.db.rollback();
+        try store.db.exec("COMMIT");
+        self.notify();
+        return .{ .op = .apply, .revision = replacement.revision };
+    }
+
+    fn hash(self: *Server, a: Allocator, app: []const u8, access: Store.Access) !api.Response {
+        if (access == .monitor) return error.PermissionDenied;
+        {
+            self.lock.lockUncancelable(self.io);
+            defer self.lock.unlock(self.io);
+            const seen = try self.engine.store.db.integer("SELECT count(*) FROM apps WHERE app=?", .{app});
+            if (seen == 0) return error.UnknownExecutable;
+        }
+        const file = try Dir.cwd().openFile(self.io, app, .{ .follow_symlinks = false, .allow_directory = false });
+        defer file.close(self.io);
+        const stat = try file.stat(self.io);
+        if (stat.kind != .file or stat.size > 1024 * 1024 * 1024) return error.InvalidExecutable;
+        var digest = std.crypto.hash.sha2.Sha256.init(.{});
+        var buffer: [65536]u8 = undefined;
+        var offset: u64 = 0;
+        while (offset < stat.size) {
+            const n = try file.readPositional(self.io, &.{&buffer}, offset);
+            if (n == 0) return error.FileChanged;
+            digest.update(buffer[0..n]);
+            offset += n;
+        }
+        return .{ .op = .hash, .sha256 = try a.print("{x}", .{&digest.finalResult()}) };
+    }
+
+    fn watch(self: *Server, c: *net.Connection, access: Store.Access, id: u32, request: api.Request) !void {
+        var arena = std.heap.ArenaAllocator.init(self.gpa);
+        defer arena.deinit();
+        const a = arena.allocator();
+        var filter = request;
+        filter.query.from = 0;
+        filter.query.to = 0;
+        filter.query.window = 0;
+        var last: ?u64 = null;
+        while (true) {
+            _ = arena.reset(.retain_capacity);
+            const payload = blk: {
+                self.lock.lockUncancelable(self.io);
+                defer self.lock.unlock(self.io);
+                while (!self.closing and self.generation == last) self.changed.waitUncancelable(self.io, &self.lock);
+                if (self.closing) return;
+                last = self.generation;
+                const output = try self.engine.read(a, filter, net.now(), access);
+                if (output.alerts) |alerts| {
+                    for (alerts) |entry| filter.query.after = @max(filter.query.after, entry.id);
+                }
+                break :blk try api.encode(a, output);
+            };
+            try c.send(.event, id, payload);
+        }
+    }
+
+    fn notify(self: *Server) void {
+        self.generation +%= 1;
+        self.changed.broadcast(self.io);
+    }
+
+    fn log(self: *Server, entry: api.Alert) void {
+        const data = api.encode(self.gpa, entry) catch return;
+        defer self.gpa.free(data);
+        const out = std.Io.File.stdout();
+        out.writeStreamingAll(self.io, data) catch return;
+        out.writeStreamingAll(self.io, "\n") catch return;
+    }
+
+    fn tick(self: *Server, time: u64, live: bool) !void {
+        var arena = std.heap.ArenaAllocator.init(self.gpa);
+        defer arena.deinit();
+        const a = arena.allocator();
+        self.lock.lockUncancelable(self.io);
+        defer self.lock.unlock(self.io);
+        const before = try self.engine.store.load(a);
+        var rows = core.sample.generate(time);
+        try self.replay.collect(before, time, &rows);
+        const result = try self.engine.ingest(a, time, &rows, false);
+        if (live) for (result.alerts) |entry| self.log(entry);
+        self.notify();
+    }
+};
+
+test {
+    _ = Store;
+    _ = Config;
+    _ = Engine;
+    _ = Replay;
+}

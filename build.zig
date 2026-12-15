@@ -53,13 +53,18 @@ pub fn build(b: *std.Build) void {
     });
     const storage = b.addLibrary(.{ .name = "weir-sqlite", .root_module = database });
     const daemon = b.createModule(.{
-        .root_source_file = b.path("src/daemon/store.zig"),
+        .root_source_file = b.path("src/daemon/main.zig"),
         .target = target,
         .optimize = optimize,
         .link_libc = true,
     });
     daemon.addImport("core", core);
+    daemon.addImport("transport", transport);
     daemon.linkLibrary(storage);
+    daemon.addCSourceFile(.{ .file = b.path("src/daemon/service.c") });
+    const service = b.addExecutable(.{ .name = "weir-daemon", .root_module = daemon });
+    b.installArtifact(service);
+    b.step("daemon", "Build the service").dependOn(&b.addInstallArtifact(service, .{}).step);
     const daemon_tests = b.addTest(.{ .root_module = daemon });
     tests.dependOn(&b.addRunArtifact(daemon_tests).step);
 }
