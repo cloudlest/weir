@@ -22,6 +22,33 @@ pub const Host = struct {
     }
 };
 
+const DirectAddress = struct {
+    addr: []const u8,
+    port: u16 = 7010,
+};
+
+fn parseDirectAddress(name: []const u8) !DirectAddress {
+    if (name[0] == '[') {
+        const end = mem.findScalar(u8, name, ']') orelse return error.InvalidHost;
+        var port: u16 = 7010;
+        if (end + 1 < name.len) {
+            if (name[end + 1] != ':') return error.InvalidHost;
+            port = try std.fmt.parseInt(u16, name[end + 2 ..], 10);
+        }
+        return .{ .addr = name[1..end], .port = port };
+    }
+
+    if (mem.countScalar(u8, name, ':') == 1) {
+        const sep = mem.findScalar(u8, name, ':').?;
+        return .{
+            .addr = name[0..sep],
+            .port = try std.fmt.parseInt(u16, name[sep + 1 ..], 10),
+        };
+    }
+
+    return .{ .addr = name };
+}
+
 pub const Client = struct {
     io: std.Io,
     path: []const u8,
@@ -36,7 +63,12 @@ pub const Client = struct {
             try a.print("{s}/weir", .{dir})
         else
             try a.print("{s}/.config/weir", .{env.get("HOME") orelse "."});
-        var client: Client = .{ .io = io, .path = try a.print("{s}/hosts.json", .{root}), .token_file = env.get("WEIR_TOKEN_FILE") };
+
+        var client: Client = .{
+            .io = io,
+            .path = try a.print("{s}/hosts.json", .{root}),
+            .token_file = env.get("WEIR_TOKEN_FILE"),
+        };
         if (env.get("WEIR_RUN_DIR")) |dir| try client.setRunDir(a, dir);
         return client;
     }
@@ -59,6 +91,7 @@ pub const Client = struct {
     pub fn update(self: Client, a: Allocator, name: []const u8, replacement: ?Host) ![]const Host {
         var next: std.ArrayList(Host) = .empty;
         var found = false;
+
         for (try self.hosts(a)) |host| {
             if (mem.eql(u8, host.name, name)) {
                 found = true;
@@ -66,10 +99,14 @@ pub const Client = struct {
             }
             try next.append(a, host);
         }
+
         if (replacement) |host| {
             try host.validate();
             try next.append(a, host);
-        } else if (!found) return error.HostNotFound;
+        } else if (!found) {
+            return error.HostNotFound;
+        }
+
         const json = try api.encode(a, next.items);
         if (json.len > 1024 * 1024) return error.TooManyHosts;
         try save(self.io, self.path, json);
@@ -78,9 +115,11 @@ pub const Client = struct {
 
     pub fn target(self: Client, a: Allocator, name: []const u8) !net.Target {
         if (name.len == 0 or std.ascii.eqlIgnoreCase(name, "localhost")) return .{ .local = self.socket };
+
         var addr = name;
         var port: u16 = 7010;
         var token = self.token_file;
+
         for (try self.hosts(a)) |host| {
             if (mem.eql(u8, host.name, name)) {
                 addr = host.address;
@@ -89,19 +128,11 @@ pub const Client = struct {
                 break;
             }
         } else {
-            if (name[0] == '[') {
-                const end = mem.findScalar(u8, name, ']') orelse return error.InvalidHost;
-                addr = name[1..end];
-                if (end + 1 < name.len) {
-                    if (name[end + 1] != ':') return error.InvalidHost;
-                    port = try std.fmt.parseInt(u16, name[end + 2 ..], 10);
-                }
-            } else if (mem.countScalar(u8, name, ':') == 1) {
-                const sep = mem.findScalar(u8, name, ':').?;
-                addr = name[0..sep];
-                port = try std.fmt.parseInt(u16, name[sep + 1 ..], 10);
-            }
+            const direct = try parseDirectAddress(name);
+            addr = direct.addr;
+            port = direct.port;
         }
+
         try api.validName(addr, 253);
         if (port == 0) return error.InvalidPort;
         const key = try readKey(self.io, token orelse return error.TokenFileRequired);
@@ -112,17 +143,18 @@ pub const Client = struct {
         const endpoint = try self.target(a, name);
         var connection = try endpoint.connect();
         defer connection.close();
+
         const response = try connection.request(a, request);
-        if (endpoint == .local and response.status != null) {
-            const map = net.Mapping(false).open(self.mapping) catch return response;
-            defer map.close();
-            var result = response;
-            if (map.region.latest()) |tick| {
-                if (tick.time > result.status.?.tick.time) result.status.?.tick = tick;
-            }
-            return result;
+        if (endpoint != .local or response.status == null) return response;
+
+        const map = net.Mapping(false).open(self.mapping) catch return response;
+        defer map.close();
+
+        var result = response;
+        if (map.region.latest()) |tick| {
+            if (tick.time > result.status.?.tick.time) result.status.?.tick = tick;
         }
-        return response;
+        return result;
     }
 };
 
@@ -134,12 +166,14 @@ pub fn readKey(io: std.Io, path: []const u8) !net.Key {
 }
 
 pub fn save(io: std.Io, path: []const u8, data: []const u8) !void {
+    const perms: std.Io.File.Permissions = if (windows) .default_file else .fromMode(0o600);
     var file = try Dir.cwd().createFileAtomic(io, path, .{
         .make_path = true,
         .replace = true,
-        .permissions = if (windows) .default_file else .fromMode(0o600),
+        .permissions = perms,
     });
     defer file.deinit(io);
+
     try file.file.writeStreamingAll(io, data);
     try file.file.sync(io);
     try file.replace(io);
@@ -148,19 +182,24 @@ pub fn save(io: std.Io, path: []const u8, data: []const u8) !void {
 test "saved remote hosts keep tokens in separate files and handle bracketed IPv6" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
+
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
+
     const root = try a.print(".zig-cache/tmp/{s}", .{tmp.sub_path});
     const token = try a.print("{s}/key", .{root});
     try save(std.testing.io, token, "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\n");
+
     const client: Client = .{ .io = std.testing.io, .path = try a.print("{s}/hosts.json", .{root}) };
     _ = try client.update(a, "office", .{ .name = "office", .address = "::1", .port = 7500, .token_file = token });
     const address = try client.target(a, "office");
     try std.testing.expectEqual(7500, address.remote.port);
+
     var raw = client;
     raw.token_file = token;
     try std.testing.expectEqual(7530, (try raw.target(a, "[::1]:7530")).remote.port);
+
     const empty = try client.update(a, "office", null);
     try std.testing.expectEqual(0, empty.len);
 }

@@ -51,6 +51,7 @@ pub fn prepareRunDir(path: [:0]const u8) !void {
 pub fn parseKey(text: []const u8) !Key {
     const value = std.mem.trim(u8, text, " \t\r\n");
     if (value.len != 64) return error.InvalidToken;
+
     var key: Key = undefined;
     _ = std.fmt.hexToBytes(&key, value) catch return error.InvalidToken;
     if (std.mem.allEqual(u8, &key, 0)) return error.InvalidToken;
@@ -64,9 +65,16 @@ pub fn Mapping(comptime writable: bool) type {
 
         pub fn open(path: [:0]const u8) !@This() {
             var handle: usize = undefined;
-            const ptr = weir_map(path.ptr, @sizeOf(Region), @intFromBool(writable), &handle) orelse return error.MappingUnavailable;
+            const ptr = weir_map(path.ptr, @sizeOf(Region), @intFromBool(writable), &handle) orelse {
+                return error.MappingUnavailable;
+            };
             errdefer weir_unmap(ptr, @sizeOf(Region), handle);
-            if (writable) ptr.init() else if (!ptr.valid()) return error.IncompatibleTelemetry;
+
+            if (writable) {
+                ptr.init();
+            } else if (!ptr.valid()) {
+                return error.IncompatibleTelemetry;
+            }
             return .{ .handle = handle, .region = ptr };
         }
 
@@ -101,7 +109,10 @@ pub const Listener = struct {
         const local_peer = self.path != null;
         var role: c_int = 0;
         var client: [64]u8 = @splat(0);
-        const fd = if (local_peer) weir_accept_local(&self.handle, &role) else weir_accept_tcp(self.handle, &client);
+        const fd = if (local_peer)
+            weir_accept_local(&self.handle, &role)
+        else
+            weir_accept_tcp(self.handle, &client);
         if (fd == invalid) return null;
         return .{ .fd = fd, .local = local_peer, .peer = client, .role = role };
     }
@@ -148,12 +159,16 @@ pub const Connection = struct {
 
     pub fn secure(self: *Connection, key: *const Key, server: bool) !void {
         if (self.local or self.session != null) return error.InvalidState;
-        self.session = weir_tls_open(self.fd, @intFromBool(server), key, null, null) orelse return error.AuthenticationFailed;
+        self.session = weir_tls_open(self.fd, @intFromBool(server), key, null, null) orelse {
+            return error.AuthenticationFailed;
+        };
     }
 
     pub fn https(self: *Connection, host: [:0]const u8, ca: [:0]const u8) !void {
         if (self.local or self.session != null) return error.InvalidState;
-        self.session = weir_tls_open(self.fd, 0, null, host.ptr, ca.ptr) orelse return error.CertificateOrTlsFailure;
+        self.session = weir_tls_open(self.fd, 0, null, host.ptr, ca.ptr) orelse {
+            return error.CertificateOrTlsFailure;
+        };
     }
 
     pub fn close(self: Connection) void {
@@ -162,7 +177,10 @@ pub const Connection = struct {
     }
 
     pub fn read(self: Connection, buf: []u8) !usize {
-        const n = if (self.session) |session| weir_tls_read(session, buf.ptr, buf.len) else weir_read(self.fd, @intFromBool(self.local), buf.ptr, @intCast(buf.len));
+        const n = if (self.session) |session|
+            weir_tls_read(session, buf.ptr, buf.len)
+        else
+            weir_read(self.fd, @intFromBool(self.local), buf.ptr, @intCast(buf.len));
         if (n <= 0) return error.Disconnected;
         return @intCast(n);
     }
@@ -182,7 +200,10 @@ pub const Connection = struct {
         while (offset < bytes.len) {
             if (millis() > deadline) return error.Timeout;
             const part = bytes[offset..];
-            const n = if (self.session) |session| weir_tls_write(session, part.ptr, @min(part.len, 16384)) else weir_write(self.fd, @intFromBool(self.local), part.ptr, @intCast(part.len));
+            const n = if (self.session) |session|
+                weir_tls_write(session, part.ptr, @min(part.len, 16384))
+            else
+                weir_write(self.fd, @intFromBool(self.local), part.ptr, @intCast(part.len));
             if (n <= 0) return error.Disconnected;
             offset += @intCast(n);
         }
@@ -190,14 +211,17 @@ pub const Connection = struct {
 
     pub fn receive(self: *Connection, a: Allocator, server: bool) !Message {
         if (!self.local and self.session == null) return error.AuthenticationRequired;
+
         var header: [api.header_size]u8 = undefined;
         try self.readAll(&header);
         const frame = try api.Frame.decode(&header);
         if (server and frame.kind != .request) return error.InvalidKind;
         if (!server and frame.kind != .response and frame.kind != .event) return error.InvalidKind;
+
         const data = try a.alloc(u8, frame.length);
         errdefer a.free(data);
         try self.readAll(data);
+
         if (windows and self.local and server) {
             self.role = weir_pipe_role(self.fd);
             if (self.role < 0) return error.UnverifiedPeer;
@@ -208,6 +232,7 @@ pub const Connection = struct {
     pub fn send(self: Connection, kind: @FieldType(api.Frame, "kind"), id: u32, data: []const u8) !void {
         if (!self.local and self.session == null) return error.AuthenticationRequired;
         if (data.len > api.response_max) return error.ResponseTooLarge;
+
         const frame: api.Frame = .{ .kind = kind, .id = id, .length = @intCast(data.len) };
         const bytes = frame.encode();
         _ = try api.Frame.decode(&bytes);
@@ -225,6 +250,7 @@ pub const Connection = struct {
     pub fn response(self: *Connection, a: Allocator, op: api.Operation) !api.Response {
         const msg = try self.receive(a, false);
         if (msg.header.id != 1) return error.WrongResponse;
+
         const out = try api.parse(api.Response, a, msg.payload);
         if (out.schema != api.version or out.op != op) return error.IncompatibleResponse;
         return out;
@@ -234,10 +260,12 @@ pub const Connection = struct {
 test "TLS 1.3 accepts a matching token, rejects a different token and carries multi-record messages" {
     try init();
     defer deinit();
+
     var server = try Listener.tcp("127.0.0.1", 0);
     defer server.close();
     const port = weir_bound_port(server.handle);
     const key: Key = @splat(42);
+
     const peer = struct {
         fn run(listener: *Listener, match: bool, ok: *bool) void {
             const until = millis() + 5000;
@@ -247,11 +275,13 @@ test "TLS 1.3 accepts a matching token, rejects a different token and carries mu
                     continue;
                 };
                 defer client.close();
+
                 client.secure(&key, true) catch {
                     ok.* = !match;
                     return;
                 };
                 if (!match) return;
+
                 const message = client.receive(std.testing.allocator, true) catch return;
                 defer std.testing.allocator.free(message.payload);
                 client.send(.response, message.header.id, message.payload) catch return;
@@ -260,21 +290,29 @@ test "TLS 1.3 accepts a matching token, rejects a different token and carries mu
             }
         }
     };
+
     for ([_]bool{ true, false }) |match| {
         var ok = false;
         const thread = try std.Thread.spawn(.{}, peer.run, .{ &server, match, &ok });
         {
             defer thread.join();
-            const target: Target = .{ .remote = .{ .host = "127.0.0.1", .port = port, .key = if (match) key else @splat(1) } };
+            const target: Target = .{ .remote = .{
+                .host = "127.0.0.1",
+                .port = port,
+                .key = if (match) key else @splat(1),
+            } };
             if (match) {
                 var client = try target.connect();
                 defer client.close();
+
                 const bytes: [40000]u8 = @splat('x');
                 try client.send(.request, 3, &bytes);
                 const reply = try client.receive(std.testing.allocator, false);
                 defer std.testing.allocator.free(reply.payload);
                 try std.testing.expectEqualSlices(u8, &bytes, reply.payload);
-            } else try std.testing.expectError(error.AuthenticationFailed, target.connect());
+            } else {
+                try std.testing.expectError(error.AuthenticationFailed, target.connect());
+            }
         }
         try std.testing.expect(ok);
     }
@@ -282,14 +320,18 @@ test "TLS 1.3 accepts a matching token, rejects a different token and carries mu
 
 test "an unprivileged local mapping is immutable and receives the writer's updates" {
     if (windows) return error.SkipZigTest;
+
     var dir = std.testing.tmpDir(.{});
     defer dir.cleanup();
+
     var buf: [160]u8 = undefined;
     const path = try std.mem.printSentinel(&buf, ".zig-cache/tmp/{s}/telemetry.shm", .{dir.sub_path}, 0);
     const writer = try Mapping(true).open(path);
     defer writer.close();
+
     const reader = try Mapping(false).open(path);
     defer reader.close();
+
     try std.testing.expectError(error.MappingUnavailable, Mapping(true).open(path));
     writer.region.push(.{ .time = 18000 }, &.{});
     try std.testing.expectEqual(18000, reader.region.latest().?.time);
