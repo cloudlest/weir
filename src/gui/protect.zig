@@ -96,7 +96,7 @@ pub fn profiles(m: *Model, x: f32, y: f32, w: f32) void {
     }
     items[list.len] = .{ .label = "New profile", .icon = ui.glyph("Add", ui.icons.plus) };
 
-    const config: ui.controls.Dropdown = .{ .disabled = m.busy or !m.status().can_edit or m.draft.count > 0 };
+    const config: md3.Dropdown = .{ .disabled = m.busy or !m.status().can_edit or m.draft.count > 0 };
     if (ui.select(@src(), items, &selected, config, tagged(x, y, w, 48, "profile"))) {
         if (selected == list.len) {
             m.open(.profile, "");

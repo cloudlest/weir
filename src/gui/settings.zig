@@ -214,7 +214,7 @@ fn drawSafeguardsCard(m: *Model, config: api.Settings, x: f32, y: f32, size: f32
     m.profile_choice = @min(m.profile_choice, profiles.len -| 1);
     for (profiles, choices) |profile, *item| item.* = .{ .label = profile.name };
 
-    _ = ui.select(@src(), choices, &m.profile_choice, .{ .surface = .subtle }, at(x + 22, y + 423, size - 189, 48));
+    _ = ui.select(@src(), choices, &m.profile_choice, .{ .style = .subtle }, at(x + 22, y + 423, size - 189, 48));
     const name = profiles[m.profile_choice].name;
     const active = m.status().profile.name;
     const protected = disabled or ui.eql(name, "Home") or ui.eql(name, active);

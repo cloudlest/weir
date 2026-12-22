@@ -80,8 +80,8 @@ fn titleLeading(m: *Model, bar: anytype) void {
     list[list.len - 1] = .{ .label = "Manage servers", .icon = glyph("Settings", icons.cog) };
 
     const host_icon = glyph("Host", if (selected == 0) icons.laptop else icons.network);
-    const cfg: ui.controls.Dropdown = .{
-        .surface = .tonal,
+    const cfg: md3.Dropdown = .{
+        .style = .tonal,
         .disabled = m.busy,
         .leading = host_icon,
         .visual_height = 36,
@@ -201,7 +201,7 @@ fn monitorFacetPicker(m: *Model, w: f32) void {
 
     const x: f32 = if (w < 860) 0 else w - 532;
     const y: f32 = if (w < 860) 52 else 0;
-    const cfg: ui.controls.Dropdown = .{ .placeholder = "Choose a filter" };
+    const cfg: md3.Dropdown = .{ .placeholder = "Choose a filter" };
     if (ui.select(@src(), list.items, &selected, cfg, at(x, y, 196, 48))) {
         m.filter = .{ .group = group, .value = .init(values.items[selected]) };
         m.timeline = .{};
