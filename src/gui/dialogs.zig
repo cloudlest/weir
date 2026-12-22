@@ -384,18 +384,6 @@ fn errorLabel(err: anyerror) []const u8 {
     };
 }
 
-fn handleEscape(m: *Model, data: *dvui.WidgetData) void {
-    if (dvui.focusedSubwindowId() != data.id) return;
-
-    for (dvui.events()) |*event| {
-        if (event.handled or event.evt != .key) continue;
-        if (event.evt.key.action == .down and event.evt.key.code == .escape) {
-            event.handle(@src(), data);
-            m.dialog = .none;
-        }
-    }
-}
-
 pub fn draw(m: *Model) void {
     if (m.dialog == .none) nextPrompt(m);
     if (m.dialog == .none or simple(m)) return;
@@ -406,30 +394,18 @@ pub fn draw(m: *Model) void {
         if (ui.eql(m.subject.slice(), "watchlist")) form = .{ .title = "Ports and blocklist", .height = 474 };
     }
 
-    const screen = dvui.windowRect();
-    const w = @min(screen.w - 32, 554);
-    const h = form.height;
-    const bounds = tagged((screen.w - w) / 2, (screen.h - h) / 2, w, h, "editor");
-    const parent = dvui.subwindowCurrentId();
-
-    var popup: dvui.FloatingWidget = undefined;
-    popup.init(@src(), .{}, bounds.override(.{
+    const frame = md3.dialogBegin(@src(), .{
+        .title = form.title,
+        .width = 554,
+        .height = form.height,
+    }, .{
         .id_extra = @backingInt(m.dialog),
-        .role = .dialog,
-        .label = .{ .text = form.title },
-    }));
-    defer popup.deinit();
+        .tag = "editor",
+    });
 
-    const data = popup.data();
-    if (dvui.currentWindow().subwindows.current()) |sub| sub.modal = true;
-    if (dvui.firstFrame(data.id)) dvui.focusSubwindow(data.id, null);
-
+    const w = frame.width;
+    const h = frame.height;
     const c = ui.colors();
-    md3.design.fill(dvui.windowRectScale(), 0, ui.color(c.scrim).opacity(0.36));
-    md3.Elevation.three.shadow(data.contentRectScale(), 28, c.shadow);
-    ui.fill(0, 0, w, h, 28, c.surface_container_high);
-    ui.text(26, 16, w - 52, 40, .headline_small, form.title, c.on_surface);
-
     editor(m, w - 52);
     if (m.error_text.slice().len > 0) {
         ui.text(26, h - 101, w - 52, 23, .body_medium, m.error_text.slice(), c.@"error");
@@ -445,9 +421,5 @@ pub fn draw(m: *Model) void {
         }
     }
 
-    handleEscape(m, data);
-    if (m.dialog == .none) {
-        dvui.focusSubwindow(parent, null);
-        dvui.refresh(null, @src(), null);
-    }
+    if (frame.end(m.dialog == .none)) m.dialog = .none;
 }
