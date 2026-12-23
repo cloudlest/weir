@@ -6,7 +6,7 @@
     .fingerprint = 0x93848e0c5c57b1ba,
     .dependencies = .{
         .dvui_md3 = .{
-            .url = "git+https://github.com/cloudlest/dvui-md3?ref=feat/modern-controls#26ca6849e93e7606d797cfffc0ab11ddf86099c0",
+            .url = "git+https://github.com/cloudlest/dvui-md3?ref=main#26ca6849e93e7606d797cfffc0ab11ddf86099c0",
             .hash = "dvui_md3-0.0.1-DtMolSljFQCYoFPNSk0GMQ687v4S7XA3T3qUUufQVx4c",
             .lazy = true,
         },
