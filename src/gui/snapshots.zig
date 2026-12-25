@@ -1,5 +1,6 @@
 const std = @import("std");
 const dvui = @import("dvui");
+const core = @import("core");
 const shell = @import("shell.zig");
 const Model = @import("model.zig");
 const fixture = @import("fixture.zig");
@@ -81,6 +82,21 @@ test "desktop themes" {
             try capture(&t, @src(), theme ++ "-" ++ tab);
         }
     }
+
+    model = .{
+        .data = data,
+        .preferences = .{ .variant = 1, .drawer = true },
+    };
+    try capture(&t, @src(), "expressive-expanded");
+
+    model.page = 4;
+    model.settings_tab = 1;
+    model.open(.settings, "watchlist");
+    model.setInput(0, "22, 3389, 5432");
+    model.setInput(1, "8443");
+    model.blocked = core.tracking.Text(8192).init("telemetry.example.com\n*.ads.example.net\n198.51.100.42").data;
+    try capture(&t, @src(), "expressive-watchlist");
+    model.dialog = .none;
 }
 
 test "compact desktop" {

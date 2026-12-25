@@ -109,8 +109,10 @@ fn budgetCard(m: *Model, q: policy.Quota, x: f32, y: f32, w: f32) void {
 
     md3.linearProgress(@src(), pct, at(16, 94, track_width, 12));
     for ([_]u8{ q.warning, q.urgent }) |mark| {
-        const offset = 16 + track_width * f(mark) / 100;
-        ui.fill(offset - 1, 95, 2, 10, 1, c.on_surface_variant);
+        const mark_pct = f(mark) / 100;
+        const offset = 16 + track_width * mark_pct;
+        const tick_ink = if (mark_pct <= pct) c.on_primary else c.on_secondary_container;
+        ui.fill(offset - 1, 95, 2, 10, 1, tick_ink);
     }
 
     const thresholds = fmt("Warn {d}%   ·   Urgent {d}%", .{ q.warning, q.urgent });

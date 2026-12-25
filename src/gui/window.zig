@@ -230,7 +230,7 @@ fn updateCustomChrome(self: *Window, win: *dvui.Window, bar: md3.TitleBar.Result
     else
         .restored;
 
-    const options: md3.WindowFrame = .{ .radius = if (self.round) md3.shape.medium else 0 };
+    const options: md3.WindowFrame = if (self.round) .expressive else .{ .radius = 0 };
     self.geometry = options.resolve(pixels, self.scale * backend.contentScale(), mode);
 
     if (self.round) {

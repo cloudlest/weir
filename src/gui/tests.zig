@@ -1,5 +1,6 @@
 const std = @import("std");
 const dvui = @import("dvui");
+const md3 = @import("md3");
 const Model = @import("model.zig");
 const shell = @import("shell.zig");
 const fixture = @import("fixture.zig");
@@ -10,7 +11,7 @@ test {
 }
 
 var model: Model = .{};
-var result: @import("md3").TitleBar.Result = .{ .bounds = .{} };
+var result: md3.TitleBar.Result = .{ .bounds = .{} };
 
 fn frame() !dvui.App.Result {
     result = shell.draw(&model, .{});
@@ -52,12 +53,53 @@ test "graph keyboard, theme and window actions" {
     try click("theme");
     try std.testing.expect(model.preferences.dark);
 
+    try click("nav-toggle");
+    try std.testing.expect(model.preferences.drawer);
+    try click("nav-toggle");
+    try std.testing.expect(!model.preferences.drawer);
+
     try click("Usage");
     try std.testing.expectEqual(1, model.view);
 
     try dvui.testing.pressKey(.right, .none);
     try dvui.testing.settle(frame);
     try std.testing.expectEqual(2, model.view);
+}
+
+test "expressive scheme variants and multiline blocklist settings submit cleanly" {
+    var t = try dvui.testing.init(.{ .window_size = .{ .w = 1440, .h = 900 } });
+    defer t.deinit();
+
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+
+    const previous = dvui.reduce_motion;
+    defer dvui.reduce_motion = previous;
+    dvui.reduce_motion = true;
+
+    model = .{
+        .data = try fixture.data(arena.allocator()),
+        .preferences = .{ .variant = 1 },
+    };
+    try model.preferences.validate();
+    try dvui.testing.settle(frame);
+    try std.testing.expectEqual(md3.DynamicScheme.Variant.expressive, md3.currentTheme().variant);
+
+    try click("Settings");
+    try click("Security");
+    try click("watchlist");
+    try std.testing.expectEqual(Model.Dialog.settings, model.dialog);
+
+    try click("blocked");
+    try dvui.testing.writeText("telemetry.example.com");
+    try dvui.testing.pressKey(.enter, .none);
+    try dvui.testing.writeText("198.51.100.42");
+    try dvui.testing.settle(frame);
+
+    try click("confirm");
+    try std.testing.expectEqual(Model.Dialog.none, model.dialog);
+    const updated = model.action.?.request.changes[0].settings;
+    try std.testing.expectEqualStrings("telemetry.example.com\n198.51.100.42", updated.blocked_hosts);
 }
 
 test "bulk firewall changes stay in preview until explicitly applied" {

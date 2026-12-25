@@ -134,8 +134,8 @@ fn layout(dialog: Model.Dialog) Layout {
         .custom => .{ .title = "Custom time range", .height = 302, .button = "Show" },
         .server => .{ .title = "Save a remote server", .height = 412 },
         .quota => .{ .title = "WAN data quota", .height = 568 },
-        .limit => .{ .title = "Speed limit", .height = 407 },
-        .bulk_limit => .{ .title = "Upload limit for selection", .height = 296, .button = "Preview" },
+        .limit => .{ .title = "Speed limit", .height = 416 },
+        .bulk_limit => .{ .title = "Upload limit for selection", .height = 304, .button = "Preview" },
         .palette => .{ .title = "Theme seed", .height = 230 },
         .settings => .{ .title = "Detection settings", .height = 520 },
         else => unreachable,
@@ -203,14 +203,14 @@ fn limitFields(m: *Model, w: f32, bulk: bool) void {
         field(m, 2, "Download Mbps", right, y, half);
     }
 
-    const slider = md3.Slider{ .max = 100, .intervals = 100 };
-    if (md3.slider(@src(), &m.limit_slider, slider, at(26, y + 57, half, 48))) {
+    const slider = md3.Slider{ .max = 100, .intervals = 100, .stops = false };
+    if (md3.slider(@src(), &m.limit_slider, slider, at(26, y + 64, half, 48))) {
         m.setInput(1, fmt("{d:.0}", .{m.limit_slider}));
     }
 
     if (!bulk) {
         field(m, 3, "Burst in ms", right, y + 73, half);
-        ui.text(26, 260, half, 26, .body_small, "0 leaves that direction uncapped", c.on_surface_variant);
+        ui.text(26, 268, half, 26, .body_small, "0 leaves that direction uncapped", c.on_surface_variant);
     }
 }
 
@@ -391,7 +391,7 @@ pub fn draw(m: *Model) void {
     var form = layout(m.dialog);
     if (m.dialog == .settings) {
         if (ui.eql(m.subject.slice(), "history")) form = .{ .title = "History and cleanup", .height = 392 };
-        if (ui.eql(m.subject.slice(), "watchlist")) form = .{ .title = "Ports and blocklist", .height = 474 };
+        if (ui.eql(m.subject.slice(), "watchlist")) form = .{ .title = "Ports and blocklist", .height = 524 };
     }
 
     const frame = md3.dialogBegin(@src(), .{

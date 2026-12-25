@@ -52,9 +52,9 @@ fn titleLeading(m: *Model, bar: anytype) void {
     const slot = bar.leading();
     defer slot.deinit();
 
-    ui.fill(14, 12, 36, 36, 12, c.primary);
-    ui.icon(20, 18, 24, icons.water, c.on_primary);
-    ui.text(60, 12, 62, 36, .headline_small, "Weir", c.on_surface);
+    ui.fill(30, 12, 36, 36, 12, c.primary);
+    ui.icon(36, 18, 24, icons.water, c.on_primary);
+    ui.text(76, 12, 62, 36, .headline_small, "Weir", c.on_surface);
 
     const hosts = m.data.hosts;
     const name = m.active_host.slice();
@@ -88,7 +88,7 @@ fn titleLeading(m: *Model, bar: anytype) void {
         .radius = 18,
     };
 
-    if (ui.select(@src(), list, &selected, cfg, at(130, 6, 178, 48).override(.{ .tag = "host" }))) {
+    if (ui.select(@src(), list, &selected, cfg, at(146, 6, 178, 48).override(.{ .tag = "host" }))) {
         if (selected == list.len - 1) {
             m.page = @backingInt(Model.Page.settings);
             m.settings_tab = 2;
@@ -125,7 +125,7 @@ fn titleCenter(m: *const Model, bar: anytype) void {
 
     const s = m.status();
     const blocked = s.profile.enabled and s.profile.mode == .lockdown and s.enforcing;
-    const bg = if (blocked) c.error_container else c.surface_container_high;
+    const bg = if (blocked) c.error_container else c.surface_container_highest;
     const ink = if (blocked) c.on_error_container else c.on_surface_variant;
 
     ui.pill(10, 17, 170, statusLabel(m, s), bg, ink);
@@ -159,9 +159,9 @@ fn title(m: *Model, state: Frame) md3.TitleBar.Result {
         .show_title = false,
         .active = state.active,
         .maximized = state.maximized,
-        .background = c.surface,
+        .background = c.surface_container,
         .height = 60,
-        .leading_width = 320,
+        .leading_width = 332,
         .center_width = 190,
         .trailing_width = 152,
         .minimize = .{ .visible = state.custom, .tag = "minimize" },
@@ -275,18 +275,20 @@ fn applyTheme(m: *Model) void {
     if (m.applied != null and std.meta.eql(m.applied.?, prefs)) return;
 
     const levels = [_]md3.DynamicScheme.Level{ .standard, .medium, .high };
-    md3.setTheme(.fromSeed(prefs.seed, prefs.dark, levels[prefs.contrast]));
+    const level = levels[@min(prefs.contrast, levels.len - 1)];
+    md3.setTheme(.fromVariant(prefs.seed, prefs.schemeVariant(), prefs.dark, level));
     m.applied = prefs;
 }
 
-fn drawNavigation(m: *Model, expanded: bool, rail_width: f32) void {
-    const nav = at(0, 74, rail_width, 360);
-    const changed = if (expanded)
-        md3.navigationDrawer(@src(), &pages, &m.page, .{}, nav)
-    else
-        md3.navigationRail(@src(), &pages, &m.page, .{}, nav);
+fn drawNavigation(m: *Model, wide: bool, rail_mix: f32, rail_width: f32, rail_height: f32) void {
+    const nav = at(0, 60, rail_width, rail_height);
+    const config: md3.Navigation = if (wide) .{
+        .collapsible = true,
+        .expanded = &m.preferences.drawer,
+        .toggle_tag = "nav-toggle",
+    } else .{};
 
-    if (changed) {
+    if (md3.navigationRail(@src(), &pages, &m.page, config, nav)) {
         m.changed = true;
         m.search = @splat(0);
         m.context_rect = null;
@@ -295,8 +297,8 @@ fn drawNavigation(m: *Model, expanded: bool, rail_width: f32) void {
     const unread = m.status().tick.unread;
     if (unread > 0) {
         const label = if (unread > 99) "99+" else ui.fmt("{d}", .{unread});
-        const badge_x: f32 = if (expanded) 142 else 46;
-        const badge_y: f32 = if (expanded) 274 else 276;
+        const badge_x: f32 = if (wide) std.math.lerp(@as(f32, 50), @as(f32, 160), rail_mix) else 50;
+        const badge_y: f32 = if (wide) std.math.lerp(@as(f32, 334), @as(f32, 332), rail_mix) else 261;
         md3.badge(@src(), label, at(badge_x, badge_y, 28, 16));
     }
 }
@@ -307,12 +309,17 @@ pub fn draw(m: *Model, frame: Frame) md3.TitleBar.Result {
 
     const c = ui.colors();
     const size = dvui.windowRect();
-    design.fill(dvui.windowRectScale(), 0, ui.color(c.surface));
+    design.fill(dvui.windowRectScale(), 0, ui.color(c.surface_container));
 
     const result = title(m, frame);
-    const expanded = prefs.drawer and size.w >= 1120;
-    const rail_width: f32 = if (expanded) 200 else 88;
-    drawNavigation(m, expanded, rail_width);
+    const wide = size.w >= 1120;
+    const target_mix: f32 = if (wide and m.preferences.drawer) 1 else 0;
+    const rail_mix = if (wide)
+        std.math.clamp(md3.motion.transitionSpatial(dvui.currentWindow().data().id, "shell_rail", target_mix), 0, 1)
+    else
+        0;
+    const rail_width = @round(std.math.lerp(@as(f32, 96), @as(f32, 220), rail_mix));
+    drawNavigation(m, wide, rail_mix, rail_width, size.h - 60);
 
     const width = size.w - rail_width - 16;
     const height = size.h - 76;

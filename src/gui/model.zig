@@ -11,6 +11,13 @@ pub const Text = core.tracking.Text(1024);
 pub const Page = enum(usize) { monitor, protect, limits, alerts, settings };
 pub const View = enum(usize) { graph, usage, geo };
 
+pub const scheme_variants = [_]md3.DynamicScheme.Variant{
+    .tonal_spot,
+    .expressive,
+    .vibrant,
+    .neutral,
+};
+
 pub const windows = [_][]const u8{
     "5 minutes",
     "3 hours",
@@ -30,6 +37,7 @@ pub const Preferences = struct {
     seed: u24 = 0x006f70,
     dark: bool = false,
     contrast: usize = 0,
+    variant: usize = 0,
     bits: bool = true,
     tray: bool = false,
     startup: bool = false,
@@ -42,9 +50,15 @@ pub const Preferences = struct {
     y: ?i32 = null,
 
     pub fn validate(self: Preferences) !void {
-        if (self.palette > 2 or self.contrast > 2) return error.InvalidPreferences;
+        if (self.palette > 2 or self.contrast > 2 or self.variant >= scheme_variants.len) {
+            return error.InvalidPreferences;
+        }
         if (self.width < 840 or self.height < 620) return error.InvalidPreferences;
         if (self.width > 32768 or self.height > 32768) return error.InvalidPreferences;
+    }
+
+    pub fn schemeVariant(self: Preferences) md3.DynamicScheme.Variant {
+        return scheme_variants[@min(self.variant, scheme_variants.len - 1)];
     }
 
     pub fn inks(self: Preferences) [2]u24 {

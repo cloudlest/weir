@@ -38,7 +38,7 @@ fn switchRow(
         .label = .{ .text = label },
         .id_extra = ui.pathId(label),
     });
-    return md3.switchButton(src, value, .{ .disabled = locked }, opts);
+    return ui.switchToggle(src, value, locked, opts);
 }
 
 fn setting(m: *Model, x: f32, y: f32, w: f32, label: []const u8, comptime key: []const u8) void {
@@ -51,7 +51,7 @@ fn setting(m: *Model, x: f32, y: f32, w: f32, label: []const u8, comptime key: [
 fn appearance(m: *Model, w: f32) void {
     const c = ui.colors();
     const p = &m.preferences;
-    block(0, 0, w, 540, "Desktop");
+    block(0, 0, w, 596, "Desktop");
 
     _ = switchRow(@src(), 0, 55, w, "Dark theme", &p.dark, false);
     _ = switchRow(@src(), 0, 107, w, "Expanded navigation", &p.drawer, false);
@@ -65,21 +65,25 @@ fn appearance(m: *Model, w: f32) void {
         p.bits = units == 0;
     }
 
-    ui.text(22, 344, w - 242, 48, .body_large, "Contrast", c.on_surface);
-    _ = ui.chooseOnCard(@src(), &.{ "Standard", "Medium", "High" }, &p.contrast, tagged(w - 218, 344, 196, 48, "contrast"));
+    ui.text(22, 344, w - 242, 48, .body_large, "Theme style", c.on_surface);
+    const styles = [_][]const u8{ "Tonal spot", "Expressive", "Vibrant", "Neutral" };
+    _ = ui.chooseOnCard(@src(), &styles, &p.variant, tagged(w - 218, 344, 196, 48, "theme-style"));
 
-    ui.text(22, 402, w - 242, 48, .body_large, "Graph colors", c.on_surface);
-    _ = ui.chooseOnCard(@src(), &.{ "Use theme", "Blue / amber", "Mint / rose" }, &p.palette, tagged(w - 218, 402, 196, 48, "palette"));
+    ui.text(22, 402, w - 242, 48, .body_large, "Contrast", c.on_surface);
+    _ = ui.chooseOnCard(@src(), &.{ "Standard", "Medium", "High" }, &p.contrast, tagged(w - 218, 402, 196, 48, "contrast"));
 
-    ui.text(22, 464, w - 226, 48, .body_large, "Theme seed", c.on_surface);
-    ui.fill(w - 203, 477, 22, 22, 11, p.seed);
+    ui.text(22, 460, w - 242, 48, .body_large, "Graph colors", c.on_surface);
+    _ = ui.chooseOnCard(@src(), &.{ "Use theme", "Blue / amber", "Mint / rose" }, &p.palette, tagged(w - 218, 460, 196, 48, "palette"));
+
+    ui.text(22, 520, w - 226, 48, .body_large, "Theme seed", c.on_surface);
+    ui.fill(w - 203, 533, 22, 22, 11, p.seed);
     const seed = fmt("#{X:0>6}", .{p.seed});
-    if (ui.action(@src(), seed, .tonal, false, tagged(w - 163, 464, 141, 48, "edit-color"))) m.open(.palette, seed);
+    if (ui.action(@src(), seed, .tonal, false, tagged(w - 163, 520, 141, 48, "edit-color"))) m.open(.palette, seed);
 }
 
 fn drawHistoryCard(m: *Model, x: f32, y: f32, size: f32) bool {
     const c = ui.colors();
-    block(x, y, size, 540, "Privacy and history");
+    block(x, y, size, 596, "Privacy and history");
 
     const settings = m.data.response.settings orelse {
         ui.text(x + 22, y + 62, size - 44, 42, .body_large, "Connect to a host to edit history settings.", c.on_surface_variant);
@@ -96,22 +100,22 @@ fn drawHistoryCard(m: *Model, x: f32, y: f32, size: f32) bool {
 
     const retention = fmt("{d} days of history", .{settings.retention_days});
     const idle = fmt("Idle after {d} seconds", .{settings.idle_seconds});
-    ui.text(x + 22, y + 343, size - 180, 28, .title_medium, retention, c.on_surface);
-    ui.text(x + 22, y + 376, size - 201, 26, .body_medium, idle, c.on_surface_variant);
+    ui.text(x + 22, y + 353, size - 180, 28, .title_medium, retention, c.on_surface);
+    ui.text(x + 22, y + 386, size - 201, 26, .body_medium, idle, c.on_surface_variant);
 
-    if (ui.action(@src(), "Edit", .tonal, locked, tagged(x + size - 132, y + 347, 110, 48, "retention"))) {
+    if (ui.action(@src(), "Edit", .tonal, locked, tagged(x + size - 132, y + 357, 110, 48, "retention"))) {
         m.open(.settings, "history");
         m.setInput(0, fmt("{d}", .{settings.retention_days}));
         m.setInput(1, fmt("{d}", .{settings.idle_seconds}));
         m.setInput(2, fmt("{d}", .{settings.cleanup_days}));
     }
 
-    if (ui.action(@src(), "Clear history", .outlined, locked, tagged(x + 22, y + 435, 164, 48, "clear-history"))) {
+    if (ui.action(@src(), "Clear history", .outlined, locked, tagged(x + 22, y + 462, 164, 48, "clear-history"))) {
         m.open(.clear, "");
     }
     const info = if (settings.incognito) "Logging paused" else "Stored locally";
-    ui.text(x + 207, y + 435, size - 216, 48, .body_medium, info, c.on_surface_variant);
-    ui.text(x + 22, y + 496, size - 44, 32, .body_small, "Clearing history preserves quotas and firewall rules.", c.on_surface_variant);
+    ui.text(x + 207, y + 462, size - 216, 48, .body_medium, info, c.on_surface_variant);
+    ui.text(x + 22, y + 542, size - 44, 32, .body_small, "Clearing history preserves quotas and firewall rules.", c.on_surface_variant);
     return true;
 }
 
@@ -119,7 +123,7 @@ fn general(m: *Model, w: f32) void {
     const split = w > 958;
     const size = if (split) (w - 16) / 2 else w;
     const x = if (split) size + 16 else 0;
-    const y: f32 = if (split) 0 else 556;
+    const y: f32 = if (split) 0 else 612;
 
     appearance(m, size);
     if (!drawHistoryCard(m, x, y, size)) return;
@@ -132,7 +136,7 @@ fn general(m: *Model, w: f32) void {
         if (status.geo_loaded) "loaded" else "off",
         if (status.asn_loaded) "loaded" else "off",
     });
-    ui.text(6, y + 556, w - 12, 38, .body_medium, info_text, ui.colors().on_surface_variant);
+    ui.text(6, y + 612, w - 12, 38, .body_medium, info_text, ui.colors().on_surface_variant);
 }
 
 fn ports(values: []const u16) []const u8 {
@@ -374,7 +378,7 @@ pub fn draw(m: *Model, w: f32, h: f32) void {
 
     const width = scroll.si.viewport.w;
     const contents: f32 = switch (m.settings_tab) {
-        0 => if (width > 958) 620 else 1190,
+        0 => if (width > 958) 676 else 1302,
         1 => if (width > 958) 568 else 1090,
         2 => 352 + f(m.data.hosts.len) * 84,
         3 => if (width < 860) 1058 else 592,
@@ -406,13 +410,20 @@ pub fn editor(m: *Model, w: f32) void {
     } else if (ui.eql(which, "watchlist")) {
         field(m, 0, "Watched ports · comma separated", 26, 75, w);
         field(m, 1, "Additional protected management ports", 26, 149, w);
-        const config = md3.TextField{ .style = .outlined, .label = "Blocklist · IP addresses or domains" };
-        _ = md3.textField(@src(), &m.blocked, config, tagged(26, 223, w, 56, "blocked"));
-        ui.text(26, 298, w, 28, .body_medium, "Protected ports cannot be removed through a client.", c.on_surface_variant);
-        ui.text(26, 328, w, 28, .body_medium, "Blocklist matches use your detection action.", c.on_surface_variant);
+        const config = md3.TextFieldMultiline{
+            .style = .outlined,
+            .label = "Blocklist · IP addresses or domains",
+            .min_rows = 3,
+            .max_rows = 3,
+            .auto_grow = false,
+            .max_chars = 8191,
+        };
+        _ = md3.textFieldMultiline(@src(), &m.blocked, config, tagged(26, 223, w, 118, "blocked"));
+        ui.text(26, 348, w, 28, .body_medium, "Protected ports cannot be removed through a client.", c.on_surface_variant);
+        ui.text(26, 376, w, 28, .body_medium, "Blocklist matches use your detection action.", c.on_surface_variant);
     } else {
         field(m, 0, "Baseline multiplier", 26, 68, half);
-        const slider = md3.Slider{ .min = 1.5, .max = 25, .intervals = 47 };
+        const slider = md3.Slider{ .min = 1.5, .max = 25, .intervals = 47, .stops = false };
         if (md3.slider(@src(), &m.threshold, slider, tagged(right, 72, half, 48, "sensitivity"))) {
             m.setInput(0, fmt("{d:.1}", .{m.threshold}));
         }

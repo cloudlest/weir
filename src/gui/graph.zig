@@ -435,12 +435,22 @@ fn summary(m: *Model, w: f32, y: f32) void {
     const tx = 3 * quarter + 8;
     const wide = quarter - 32;
     const today_total = s.today.total().total(.both);
-    const fraction = ui.ratio(s.today.wan.total(.both), today_total);
+    const wan_bytes = s.today.wan.total(.both);
+    const fraction = ui.ratio(wan_bytes, today_total);
     const lan_pct = if (today_total == 0) 0 else 100 - fraction * 100;
 
     ui.text(tx, y + 18, wide, 22, .label_large, "Today’s traffic", c.on_surface_variant);
-    ui.fill(tx, y + 47, wide, 7, 4, c.secondary_container);
-    ui.fill(tx, y + 47, wide * fraction, 7, 4, c.primary);
+    if (wan_bytes == 0) {
+        ui.fill(tx, y + 46, wide, 8, 4, c.secondary_container);
+    } else if (wan_bytes >= today_total or wide <= 20) {
+        ui.fill(tx, y + 46, wide, 8, 4, c.primary);
+    } else {
+        const usable = wide - 4;
+        const wan_w = std.math.clamp(usable * fraction, 8, usable - 8);
+        const lan_w = usable - wan_w;
+        ui.fill(tx, y + 46, wan_w, 8, 4, c.primary);
+        ui.fill(tx + wan_w + 4, y + 46, lan_w, 8, 4, c.secondary_container);
+    }
     ui.mono(tx, y + 61, wide, 20, 12, ui.fmt("WAN {d:.0}%", .{fraction * 100}), c.primary, false);
     ui.mono(tx, y + 61, wide, 20, 12, ui.fmt("LAN {d:.0}%", .{lan_pct}), c.on_surface_variant, true);
 }
@@ -491,7 +501,7 @@ fn inspectorActions(m: *Model, row: core.tracking.Flow, left: f32, y: f32, w: f3
     ui.mono(left, y + 63, w - 40, 20, 13, ui.fmt("Down  {d} B", .{row.down}), m.preferences.inks()[0], false);
     ui.mono(left, y + 85, w - 40, 20, 13, ui.fmt("Up    {d} B", .{row.up}), m.preferences.inks()[1], false);
 
-    if (md3.button(@src(), "Look up IP", .{ .style = .text, .icon = ui.glyph("Open", ui.icons.link) }, at(left - 8, y + 105, 130, 44))) {
+    if (md3.button(@src(), "Look up IP", .{ .style = .text, .icon = ui.glyph("Open", ui.icons.link) }, at(left - 12, y + 105, 148, 44))) {
         m.action = .{ .lookup = .init(row.ip) };
     }
 
@@ -567,7 +577,7 @@ pub fn draw(m: *Model, w: f32, height: f32) void {
 
     if (width > 525) {
         const label = if (m.timeline.fixed > 0) "Fixed scale" else "Auto scale";
-        if (md3.button(@src(), label, .{ .style = .text }, at(width - 224, 10, 110, 48))) {
+        if (md3.button(@src(), label, .{ .style = .text }, at(width - 232, 10, 118, 48))) {
             m.timeline.fixed = if (m.timeline.fixed == 0) data.ceiling else 0;
         }
     }
