@@ -26,7 +26,7 @@ fn drawHeader(m: *Model, totals: core.policy.Bytes, w: f32) void {
     ui.mono(20, 35, 220, 40, 23, ui.size(totals.total(.both)), c.on_surface, false);
 
     if (compact) {
-        if (ui.segment(@src(), &.{ "Both", "External", "Local" }, &m.scope, at(185, 18, 234, 48))) {
+        if (ui.segment(@src(), &.{ "Both", "External", "Local" }, &m.scope, at(185, 18, 246, 48))) {
             m.changed = true;
         }
     } else {

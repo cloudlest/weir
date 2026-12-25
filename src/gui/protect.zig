@@ -124,7 +124,7 @@ fn toggle(m: *Model, row: Row, x: f32, inbound: bool, locked: bool) void {
         .label = .{ .text = label },
     });
 
-    if (md3.switchButton(@src(), &allowed, .{ .disabled = locked }, opts)) {
+    if (ui.switchToggle(@src(), &allowed, locked, opts)) {
         const item = preview(m, row.app) orelse return;
         item.remove = false;
         if (inbound) item.inbound = allowed else item.outbound = allowed;
@@ -316,8 +316,8 @@ fn bulk(m: *Model, w: f32, y: f32) void {
         ui.fmt("{d} selected", .{count});
     ui.text(18, y, 118, 72, .label_large, details, if (stale) c.@"error" else c.on_surface);
 
-    const start: f32 = if (compact) 105 else 146;
-    const step: f32 = if (compact) 81 else 104;
+    const start: f32 = if (compact) 98 else 146;
+    const step: f32 = if (compact) 88 else 104;
     const labels = [_][]const u8{ "Allow", "Block", "Limit", "Remove" };
     const tags = [_][]const u8{ "bulk-allow", "bulk-block", "bulk-limit", "bulk-remove" };
     for (labels, tags, 0..) |label, tag, i| {
@@ -405,7 +405,7 @@ fn drawToolbar(m: *Model, w: f32) void {
     const lockdown = enabled and mode == 2;
     ui.text(2, 0, 146, 48, .headline_medium, if (lockdown) "Lockdown" else "Firewall", if (lockdown) c.@"error" else c.on_surface);
 
-    if (md3.switchButton(@src(), &enabled, .{ .disabled = locked }, tagged(148, 0, 52, 48, "firewall"))) {
+    if (ui.switchToggle(@src(), &enabled, locked, tagged(148, 0, 52, 48, "firewall"))) {
         if (enabled and mode == 2) m.open(.lockdown, "") else m.edit(.{ .firewall = enabled });
     }
 
@@ -418,11 +418,16 @@ fn drawToolbar(m: *Model, w: f32) void {
         &.{ "Allow", "Ask", "Block all" }
     else
         &.{ "Click to block", "Ask to connect", "Block all" };
-    var buttons: [3]md3.Segment = undefined;
+    var buttons: [3]md3.ConnectedItem = undefined;
     for (choices, &buttons) |name, *button| button.* = .{ .label = name };
 
-    const config = md3.SegmentedButton{ .selection = .{ .single = &mode }, .show_check = false, .disabled = locked };
-    if (md3.segmentedButton(@src(), &buttons, config, tagged(0, 58, mode_width, 48, "firewall-mode"))) {
+    const config = md3.ConnectedButtons{
+        .style = .tonal,
+        .selection = .{ .single = &mode },
+        .show_check = false,
+        .disabled = locked,
+    };
+    if (md3.connectedButtons(@src(), &buttons, config, tagged(0, 58, mode_width, 48, "firewall-mode"))) {
         if (mode == 2) m.open(.lockdown, "") else m.edit(.{ .mode = if (mode == 0) .allow else .ask });
     }
 

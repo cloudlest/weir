@@ -8,6 +8,7 @@ pub const icons = dvui.entypo;
 pub const color = design.color;
 pub const colors = design.colors;
 pub const blend = design.layer.blend;
+
 pub fn eql(a: []const u8, b: []const u8) bool {
     return std.mem.eql(u8, a, b);
 }
@@ -108,6 +109,10 @@ pub fn iconButton(src: Source, x: f32, y: f32, label: []const u8, tvg: []const u
     return hit;
 }
 
+pub fn switchToggle(src: Source, value: *bool, disabled: bool, opts: dvui.Options) bool {
+    return md3.switchButton(src, value, .{ .disabled = disabled, .icons = .checked }, opts);
+}
+
 pub fn pill(x: f32, y: f32, w: f32, value: []const u8, bg: u24, fg: u24) void {
     fill(x, y, w, 26, 13, bg);
     design.label(rect(x + 5, y, w - 10, 26), .label_medium, value, fg, true);
@@ -169,9 +174,13 @@ pub fn popupMenu(src: Source, items: []const md3.MenuItem, config: md3.Menu, opt
 }
 
 pub fn segment(src: Source, comptime names: []const []const u8, selected: *usize, opts: dvui.Options) bool {
-    var items: [names.len]md3.Segment = undefined;
+    var items: [names.len]md3.ConnectedItem = undefined;
     for (names, &items) |value, *item| item.* = .{ .label = value };
-    return md3.segmentedButton(src, &items, .{ .selection = .{ .single = selected }, .show_check = false }, opts);
+    return md3.connectedButtons(src, &items, .{
+        .style = .tonal,
+        .selection = .{ .single = selected },
+        .show_check = false,
+    }, opts);
 }
 
 pub fn strokePath(path: *dvui.Path.Builder, thickness: f32, ink: dvui.Color) void {

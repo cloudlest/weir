@@ -6,8 +6,8 @@
     .fingerprint = 0x93848e0c5c57b1ba,
     .dependencies = .{
         .dvui_md3 = .{
-            .url = "git+https://github.com/cloudlest/dvui-md3?ref=main#26ca6849e93e7606d797cfffc0ab11ddf86099c0",
-            .hash = "dvui_md3-0.0.1-DtMolSljFQCYoFPNSk0GMQ687v4S7XA3T3qUUufQVx4c",
+            .url = "git+https://github.com/cloudlest/dvui-md3?ref=feat/m3-expressive#be1b0a9ecd400c061d557d23614e6d47ea8a1c44",
+            .hash = "dvui_md3-0.0.1-DtMoldteDgBAM3kB-QbZH8heiV2_Bq9K0zAQH8y6gtrd",
             .lazy = true,
         },
         .dvui = .{

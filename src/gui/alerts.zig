@@ -123,7 +123,7 @@ fn drawFilters(m: *Model, w: f32, narrow: bool) f32 {
     if (search.changed or search.submitted) m.changed = true;
 
     ui.text(w - 148, y, 90, 48, .label_large, "Unread only", c.on_surface);
-    if (md3.switchButton(@src(), &m.unread_only, .{}, tagged(w - 52, y, 52, 48, "only-unread"))) m.changed = true;
+    if (ui.switchToggle(@src(), &m.unread_only, false, tagged(w - 52, y, 52, 48, "only-unread"))) m.changed = true;
     return y + 60;
 }
 
